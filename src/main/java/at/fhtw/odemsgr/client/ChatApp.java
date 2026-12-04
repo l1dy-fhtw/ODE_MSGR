@@ -1,39 +1,111 @@
 package at.fhtw.odemsgr.client;
 
-import at.fhtw.odemsgr.model.*;
+import at.fhtw.odemsgr.model.Message;
+import at.fhtw.odemsgr.model.MessageType;
+import at.fhtw.odemsgr.model.SystemMessage;
+import at.fhtw.odemsgr.model.TextMessage;
 import javafx.application.Application;
 import javafx.scene.Scene;
-import javafx.scene.control.*;
-import javafx.scene.layout.*;
+import javafx.scene.control.ListView;
+import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
+
+import java.util.List;
 
 public class ChatApp extends Application {
     private final ServerConnection connection = new ServerConnection();
     private final ListView<String> contactList = new ListView<>();
-    private final TextArea chatArea = new TextArea();
+    private final ChatView chatView = new ChatView(connection::send);
     private String currentUser;
+    private Stage primaryStage;
 
     @Override
     public void start(Stage stage) {
-        // TODO [PP1 - F1]: Build simple Login box (username field + Connect button -> sends LOGIN SystemMessage)
-        // TODO [PP1 - F2]: Build Chat box (contactList on left, chatArea + input field + Send button on right)
-        // TODO [PP1 - F3]: When selecting a contact, call FileStorage.loadHistory(...) into chatArea
+        this.primaryStage = stage;
 
-        BorderPane root = new BorderPane(chatArea, null, null, null, contactList);
+        // TODO [PP1 - F1]: Plug Login UI here calling startSession(username, password, host, port)
+        contactList.setPrefWidth(180);
+        contactList.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, selected) -> {
+            if (selected != null) {
+                chatView.openConversation(selected);
+            }
+        });
+
+        BorderPane root = new BorderPane(chatView, null, null, null, contactList);
         stage.setTitle("ODE_MSGR");
-        stage.setScene(new Scene(root, 650, 420));
+        stage.setScene(new Scene(root, 680, 440));
         stage.show();
+
+        String user = resolveParam("user", "chat.user", null);
+        if (user != null && !user.isBlank()) {
+            String host = resolveParam("host", "chat.host", "localhost");
+            int port = parsePort(resolveParam("port", "chat.port", "5555"), 5555);
+            startSession(user.trim(), "", host, port);
+        }
+    }
+
+    public void startSession(String username, String host, int port) {
+        startSession(username, "", host, port);
+    }
+
+    public void startSession(String username, String password, String host, int port) {
+        this.currentUser = username;
+        if (primaryStage != null) {
+            primaryStage.setTitle("ODE_MSGR - " + username);
+        }
+        chatView.setStatusText("Connecting to " + host + ":" + port + "...");
+        connection.connectAsync(
+                host,
+                port,
+                this::handleIncoming,
+                () -> {
+                    chatView.setCurrentUser(username);
+                    connection.send(new SystemMessage(MessageType.LOGIN, username, password, true, null));
+                },
+                chatView::setDisconnected
+        );
     }
 
     private void handleIncoming(Message msg) {
-        switch (msg.getType()) {
-            case CONTACT_LIST -> contactList.getItems().setAll(((SystemMessage) msg).getContacts());
-            case TEXT -> {
-                TextMessage tm = (TextMessage) msg;
-                chatArea.appendText(tm.formatForLog() + "\n");
-                FileStorage.saveMessage(currentUser, tm.getSender(), tm);
-            }
+        if (msg == null) {
+            return;
         }
+        switch (msg.getType()) {
+            case CONTACT_LIST -> {
+                List<String> contacts = ((SystemMessage) msg).getContacts();
+                List<String> filtered = contacts == null ? List.of() : contacts.stream()
+                        .filter(u -> u != null && !u.equals(currentUser))
+                        .toList();
+                String prev = contactList.getSelectionModel().getSelectedItem();
+                contactList.getItems().setAll(filtered);
+                if (prev != null && filtered.contains(prev)) {
+                    contactList.getSelectionModel().select(prev);
+                }
+            }
+            case TEXT -> chatView.appendIncomingMessage((TextMessage) msg);
+        }
+    }
+
+    private String resolveParam(String namedKey, String sysPropKey, String defaultValue) {
+        String named = getParameters().getNamed().get(namedKey);
+        if (named != null && !named.isBlank()) {
+            return named;
+        }
+        String prop = System.getProperty(sysPropKey);
+        return (prop != null && !prop.isBlank()) ? prop : defaultValue;
+    }
+
+    private static int parsePort(String raw, int fallback) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    @Override
+    public void stop() {
+        connection.disconnect();
     }
 
     public static void main(String[] args) {
