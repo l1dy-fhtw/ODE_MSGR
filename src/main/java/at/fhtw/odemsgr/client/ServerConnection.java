@@ -88,9 +88,16 @@ public class ServerConnection {
                              Consumer<Message> onMessageReceived,
                              Runnable onConnected,
                              Consumer<String> onDisconnect) {
+        if (connected) {
+            disconnect();
+        }
         intentionalDisconnect = false;
-        listenerService = new ListenerService(host, port, onMessageReceived, onConnected);
-        listenerService.setOnFailed(e -> {
+        ListenerService service = new ListenerService(host, port, onMessageReceived, onConnected);
+        listenerService = service;
+        service.setOnFailed(e -> {
+            if (listenerService != service) {
+                return;
+            }
             boolean wasIntentional = intentionalDisconnect;
             closeResources();
             if (!wasIntentional && onDisconnect != null) {
@@ -101,14 +108,17 @@ public class ServerConnection {
                 onDisconnect.accept(message);
             }
         });
-        listenerService.setOnSucceeded(e -> {
+        service.setOnSucceeded(e -> {
+            if (listenerService != service) {
+                return;
+            }
             boolean shouldNotify = connected && !intentionalDisconnect;
             closeResources();
             if (shouldNotify && onDisconnect != null) {
                 onDisconnect.accept("Disconnected from server");
             }
         });
-        listenerService.start();
+        service.start();
     }
 
     public void connect(String host, int port, Consumer<Message> onMessageReceived) throws IOException {
