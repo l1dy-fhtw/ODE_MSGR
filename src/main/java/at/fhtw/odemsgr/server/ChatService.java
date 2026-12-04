@@ -4,8 +4,27 @@ import at.fhtw.odemsgr.model.TextMessage;
 
 public class ChatService {
     public static void handleText(TextMessage msg) {
-        // TODO [PP1 - F2]:
-        // 1. Find receiver: ClientHandler target = ServerMain.getClient(msg.getReceiver());
-        // 2. If online, forward message: if (target != null) target.send(msg);
+        if (msg == null
+                || isBlank(msg.getSender())
+                || isBlank(msg.getReceiver())
+                || isBlank(msg.getText())) {
+            return;
+        }
+        if (msg.getSender().equals(msg.getReceiver())) {
+            return;
+        }
+
+        System.out.println("[CHAT] " + msg.formatForLog());
+
+        ClientHandler target = ServerMain.getClient(msg.getReceiver());
+        if (target != null) {
+            target.send(msg);
+        } else {
+            System.out.println("[CHAT] Receiver offline: " + msg.getReceiver());
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }
