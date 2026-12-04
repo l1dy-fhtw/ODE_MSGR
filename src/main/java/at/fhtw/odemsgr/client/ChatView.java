@@ -75,6 +75,12 @@ public class ChatView extends BorderPane {
         if (partner == null || partner.isBlank() || currentUser == null || partner.equals(currentUser)) {
             return;
         }
+        if (partner.equals(activePartner)) {
+            if (!disconnected) {
+                setInputEnabled(true);
+            }
+            return;
+        }
         activePartner = partner;
         if (!disconnected) {
             headerLabel.setText("Chat with " + partner);
@@ -133,8 +139,10 @@ public class ChatView extends BorderPane {
     }
 
     private List<TextMessage> getOrLoadConversation(String partner) {
-        return conversations.computeIfAbsent(
-                partner, p -> new ArrayList<>(FileStorage.loadHistory(currentUser, p)));
+        return conversations.computeIfAbsent(partner, p -> {
+            List<TextMessage> loaded = FileStorage.loadHistory(currentUser, p);
+            return loaded != null ? new ArrayList<>(loaded) : new ArrayList<>();
+        });
     }
 
     private void setInputEnabled(boolean enabled) {
