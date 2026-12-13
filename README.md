@@ -43,6 +43,8 @@ Run `mvn javafx:run` (can be started multiple times to simulate multiple users):
 mvn javafx:run
 ```
 
+Log in with a username and password. Unknown usernames are registered automatically; accounts are stored on the server in `data/users.txt` (password hashed with SHA-256 and a per-user salt).
+
 ---
 
 ## Architecture Overview
@@ -75,7 +77,7 @@ flowchart LR
 ## Project Roadmap & Feature Checklist
 
 ### PP1 – Must Haves *(Genügend)*
-- [ ] **Login & Active Contact List *(Networking)*:** UserInnen können sich mit Username/Credentials am Server anmelden und sehen eine Liste aktiver Kontakte.
+- [x] **Login & Active Contact List *(Networking)*:** UserInnen können sich mit Username/Credentials am Server anmelden und sehen eine Liste aktiver Kontakte.
 - [ ] **Real-Time 1:1 Chat *(Multithreading)*:** UserInnen können einen Kontakt auswählen und in Echtzeit Textnachrichten senden und empfangen, ohne dass das GUI blockiert.
 - [ ] **Local Persistence *(File I/O)*:** Die Chat-Verläufe sowie User- und Gruppendaten werden lokal gespeichert und nach einem Neustart automatisch wieder geladen.
 
