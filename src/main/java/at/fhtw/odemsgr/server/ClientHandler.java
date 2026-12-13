@@ -32,6 +32,7 @@ public class ClientHandler implements Runnable {
         } catch (IOException | ClassNotFoundException e) {
             if (username != null) {
                 ServerMain.removeClient(username);
+                ServerMain.broadcastContacts();
             }
         }
     }
