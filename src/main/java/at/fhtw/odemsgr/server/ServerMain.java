@@ -1,6 +1,8 @@
 package at.fhtw.odemsgr.server;
 
 import at.fhtw.odemsgr.model.Message;
+import at.fhtw.odemsgr.model.MessageType;
+import at.fhtw.odemsgr.model.SystemMessage;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -30,5 +32,9 @@ public class ServerMain {
         for (ClientHandler client : clients.values()) {
             client.send(msg);
         }
+    }
+
+    static synchronized void broadcastContacts() {
+        broadcast(new SystemMessage(MessageType.CONTACT_LIST, "SERVER", "OK", true, getOnlineUsernames()));
     }
 }
