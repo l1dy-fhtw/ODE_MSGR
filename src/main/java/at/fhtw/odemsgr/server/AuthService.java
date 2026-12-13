@@ -1,13 +1,80 @@
 package at.fhtw.odemsgr.server;
 
 import at.fhtw.odemsgr.model.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.HexFormat;
 
 public class AuthService {
-    public static void handleLogin(SystemMessage msg, ClientHandler client) {
-        // TODO [PP1 - F1]:
-        // 1. Save username on client: client.setUsername(msg.getSender());
-        // 2. Register in ServerMain: ServerMain.addClient(msg.getSender(), client);
-        // 3. Broadcast updated contact list:
-        //    ServerMain.broadcast(new SystemMessage(MessageType.CONTACT_LIST, "SERVER", "OK", true, ServerMain.getOnlineUsernames()));
+    private static final Path USERS_FILE = Path.of("data", "users.txt");
+
+    public static synchronized void handleLogin(SystemMessage msg, ClientHandler client) {
+        String user = msg.getSender();
+        String error = checkLogin(user, msg.getInfo());
+        client.send(new SystemMessage(MessageType.LOGIN, "SERVER", error == null ? "OK" : error, error == null, null));
+        if (error != null) {
+            return;
+        }
+        client.setUsername(user);
+        ServerMain.addClient(user, client);
+        ServerMain.broadcastContacts();
+    }
+
+    private static String checkLogin(String user, String password) {
+        if (user == null || user.isBlank() || user.contains(";") || password == null || password.isEmpty()) {
+            return "Username and password required";
+        }
+        if (ServerMain.getClient(user) != null) {
+            return "User is already logged in";
+        }
+        try {
+            String[] entry = findUser(user);
+            if (entry == null) {
+                register(user, password);
+                return null;
+            }
+            return hash(entry[1], password).equals(entry[2]) ? null : "Wrong password";
+        } catch (IOException e) {
+            System.err.println("Could not access user file: " + e.getMessage());
+            return "Server error";
+        }
+    }
+
+    private static String[] findUser(String user) throws IOException {
+        if (!Files.exists(USERS_FILE)) {
+            return null;
+        }
+        for (String line : Files.readAllLines(USERS_FILE)) {
+            String[] parts = line.split(";");
+            if (parts.length == 3 && parts[0].equals(user)) {
+                return parts;
+            }
+        }
+        return null;
+    }
+
+    private static void register(String user, String password) throws IOException {
+        byte[] saltBytes = new byte[16];
+        new SecureRandom().nextBytes(saltBytes);
+        String salt = HexFormat.of().formatHex(saltBytes);
+
+        Files.createDirectories(USERS_FILE.getParent());
+        Files.writeString(USERS_FILE, user + ";" + salt + ";" + hash(salt, password) + System.lineSeparator(),
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+
+    private static String hash(String salt, String password) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest((salt + password).getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
     }
 }
