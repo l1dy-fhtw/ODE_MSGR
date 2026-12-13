@@ -39,6 +39,9 @@ public class AuthService {
                 register(user, password);
                 return null;
             }
+            if (!entry[0].equals(user)) {
+                return "Username already taken";
+            }
             return hash(entry[1], password).equals(entry[2]) ? null : "Wrong password";
         } catch (IOException e) {
             System.err.println("Could not access user file: " + e.getMessage());
@@ -52,7 +55,7 @@ public class AuthService {
         }
         for (String line : Files.readAllLines(USERS_FILE)) {
             String[] parts = line.split(";");
-            if (parts.length == 3 && parts[0].equals(user)) {
+            if (parts.length == 3 && parts[0].equalsIgnoreCase(user)) {
                 return parts;
             }
         }
