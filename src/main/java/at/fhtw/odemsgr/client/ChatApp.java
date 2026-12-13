@@ -16,14 +16,19 @@ public class ChatApp extends Application {
     private final ServerConnection connection = new ServerConnection();
     private final ListView<String> contactList = new ListView<>();
     private final ChatView chatView = new ChatView(connection::send);
+    private String host;
+    private int port;
+    private final LoginView loginView = new LoginView((user, password) -> startSession(user, password, host, port));
+    private BorderPane chatRoot;
     private String currentUser;
     private Stage primaryStage;
 
     @Override
     public void start(Stage stage) {
         this.primaryStage = stage;
+        host = resolveParam("host", "chat.host", "localhost");
+        port = parsePort(resolveParam("port", "chat.port", "5555"), 5555);
 
-        // TODO [PP1 - F1]: Plug Login UI here calling startSession(username, password, host, port)
         contactList.setPrefWidth(180);
         contactList.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, selected) -> {
             if (selected != null) {
@@ -31,15 +36,14 @@ public class ChatApp extends Application {
             }
         });
 
-        BorderPane root = new BorderPane(chatView, null, null, null, contactList);
+        chatRoot = new BorderPane(chatView, null, null, null, contactList);
         stage.setTitle("ODE_MSGR");
-        stage.setScene(new Scene(root, 680, 440));
+        stage.setScene(new Scene(loginView, 680, 440));
         stage.show();
 
         String user = resolveParam("user", "chat.user", null);
         if (user != null && !user.isBlank()) {
-            String host = resolveParam("host", "chat.host", "localhost");
-            int port = parsePort(resolveParam("port", "chat.port", "5555"), 5555);
+            stage.getScene().setRoot(chatRoot);
             startSession(user.trim(), "", host, port);
         }
     }
@@ -62,8 +66,22 @@ public class ChatApp extends Application {
                     chatView.setCurrentUser(username);
                     connection.send(new SystemMessage(MessageType.LOGIN, username, password, true, null));
                 },
-                chatView::setDisconnected
+                this::handleDisconnect
         );
+    }
+
+    private void handleDisconnect(String reason) {
+        loginView.showError(reason);
+        chatView.setDisconnected(reason);
+    }
+
+    private void handleLoginResponse(SystemMessage response) {
+        if (response.isSuccess()) {
+            primaryStage.getScene().setRoot(chatRoot);
+        } else {
+            connection.disconnect();
+            loginView.showError(response.getInfo());
+        }
     }
 
     private void handleIncoming(Message msg) {
@@ -71,6 +89,7 @@ public class ChatApp extends Application {
             return;
         }
         switch (msg.getType()) {
+            case LOGIN -> handleLoginResponse((SystemMessage) msg);
             case CONTACT_LIST -> {
                 List<String> contacts = ((SystemMessage) msg).getContacts();
                 List<String> filtered = contacts == null ? List.of() : contacts.stream()
