@@ -1,5 +1,9 @@
 # ODE_MSGR
 
+- Daniel Lidy (ic25b117@technikum-wien.at)
+- Geldon Atashi (ic26b010@technikum-wien.at)
+- Dio Dragaj (ic25b133@technikum-wien.at)
+
 A lightweight desktop messenger application built in pure Java and JavaFX using TCP sockets, multithreading, and local File I/O — inspired by Signal.
 
 - **Repository:** https://github.com/l1dy-fhtw/ODE_MSGR
