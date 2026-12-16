@@ -12,6 +12,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -32,17 +33,13 @@ public class FileStorage {
         String line = msg.getTimestamp() + "|" + escape(msg.getSender()) + "|"
                 + escape(msg.getReceiver()) + "|" + escape(msg.getText()) + "|";
 
-        try {
-            Files.createDirectories(CHAT_DIRECTORY.toPath());
-            try (FileChannel channel = FileChannel.open(CHAT_DIRECTORY.toPath().resolve(".lock"),
-                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-                 FileLock lock = channel.lock();
-                 BufferedWriter writer = new BufferedWriter(new FileWriter(file, StandardCharsets.UTF_8, true))) {
-                if (file.length() > 0) {
-                    writer.newLine();
-                }
-                writer.write(line);
+        try (FileChannel channel = openLockChannel(file);
+             FileLock lock = channel.lock();
+             BufferedWriter writer = new BufferedWriter(new FileWriter(file, StandardCharsets.UTF_8, true))) {
+            if (file.length() > 0) {
+                writer.newLine();
             }
+            writer.write(line);
         } catch (IOException e) {
             System.err.println("Could not save chat message: " + e.getMessage());
         }
@@ -59,7 +56,9 @@ public class FileStorage {
             return history;
         }
 
-        try (BufferedReader reader = new BufferedReader(new FileReader(file, StandardCharsets.UTF_8))) {
+        try (FileChannel channel = openLockChannel(file);
+             FileLock lock = channel.lock();
+             BufferedReader reader = new BufferedReader(new FileReader(file, StandardCharsets.UTF_8))) {
             String line;
             int lineNumber = 0;
             while ((line = reader.readLine()) != null) {
@@ -94,6 +93,16 @@ public class FileStorage {
         String key = escape(myUser) + "|" + escape(partnerUser);
         UUID id = UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
         return new File(CHAT_DIRECTORY, id + ".txt");
+    }
+
+    private static Path lockFile(File historyFile) {
+        return historyFile.toPath().resolveSibling(historyFile.getName() + ".lock");
+    }
+
+    private static FileChannel openLockChannel(File historyFile) throws IOException {
+        Files.createDirectories(CHAT_DIRECTORY.toPath());
+        return FileChannel.open(lockFile(historyFile),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
     }
 
     private static TextMessage parseMessage(String line) {
