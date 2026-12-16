@@ -163,7 +163,8 @@ public class ServerConnection {
                     System.err.println("Could not send message: " + e.getMessage());
                 }
             });
-        } catch (RejectedExecutionException ignored) {
+        } catch (RejectedExecutionException e) {
+            System.err.println("Could not schedule message send: " + e.getMessage());
         }
     }
 
@@ -187,7 +188,8 @@ public class ServerConnection {
         if (socket != null && !socket.isClosed()) {
             try {
                 socket.close();
-            } catch (IOException ignored) {
+            } catch (IOException e) {
+                System.err.println("Could not close socket: " + e.getMessage());
             }
         }
     }
