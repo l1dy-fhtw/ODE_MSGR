@@ -39,8 +39,6 @@ public class ServerConnection {
 
     private void readLoop(Consumer<Message> onMessageReceived, Executor dispatcher)
             throws IOException, ClassNotFoundException {
-        // Dispatch each incoming message via Platform.runLater instead of Task.updateValue(...)
-        // because updateValue coalesces and drops intermediate values under burst traffic.
         while (connected) {
             Message msg = (Message) in.readObject();
             if (onMessageReceived != null) {

@@ -3,9 +3,9 @@ package at.fhtw.odemsgr.model;
 import java.util.List;
 
 public class SystemMessage extends Message {
-    private final String info;              // e.g., password or status text
+    private final String info;
     private final boolean success;
-    private final List<String> contacts;    // Online usernames
+    private final List<String> contacts;
 
     public SystemMessage(MessageType type, String sender, String info, boolean success, List<String> contacts) {
         super(type, sender, "SERVER");
