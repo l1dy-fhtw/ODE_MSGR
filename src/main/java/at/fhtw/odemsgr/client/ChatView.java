@@ -1,6 +1,7 @@
 package at.fhtw.odemsgr.client;
 
 import at.fhtw.odemsgr.model.TextMessage;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -15,8 +16,13 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 
 public class ChatView extends BorderPane {
@@ -29,6 +35,12 @@ public class ChatView extends BorderPane {
     private final Button sendButton = new Button("Send");
 
     private final Map<String, List<TextMessage>> conversations = new HashMap<>();
+    private final Set<String> loadedPartners = new HashSet<>();
+    private final ExecutorService storageExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ChatView-Storage");
+        t.setDaemon(true);
+        return t;
+    });
     private String currentUser;
     private String activePartner;
     private boolean disconnected = false;
@@ -62,6 +74,7 @@ public class ChatView extends BorderPane {
         this.activePartner = null;
         this.disconnected = false;
         conversations.clear();
+        loadedPartners.clear();
         chatArea.clear();
         headerLabel.setText("Logged in as " + username + " — select a contact");
         setInputEnabled(false);
@@ -87,13 +100,35 @@ public class ChatView extends BorderPane {
             setInputEnabled(true);
         }
 
-        List<TextMessage> history = getOrLoadConversation(partner);
-        StringBuilder sb = new StringBuilder();
-        for (TextMessage msg : history) {
-            sb.append(formatMessage(msg));
+        List<TextMessage> currentMessages = conversations.computeIfAbsent(partner, p -> new ArrayList<>());
+        renderConversation(currentMessages);
+
+        if (loadedPartners.add(partner) && !storageExecutor.isShutdown()) {
+            String userSnapshot = currentUser;
+            int liveCountAtLoad = currentMessages.size();
+            try {
+                storageExecutor.execute(() -> {
+                    List<TextMessage> diskHistory = FileStorage.loadHistory(userSnapshot, partner);
+                    Platform.runLater(() -> {
+                        if (!userSnapshot.equals(currentUser)) {
+                            return;
+                        }
+                        if (diskHistory != null && !diskHistory.isEmpty()) {
+                            List<TextMessage> existing = conversations.computeIfAbsent(partner, p -> new ArrayList<>());
+                            int safeOffset = Math.min(liveCountAtLoad, existing.size());
+                            List<TextMessage> merged = new ArrayList<>(diskHistory);
+                            merged.addAll(existing.subList(safeOffset, existing.size()));
+                            conversations.put(partner, merged);
+                            if (partner.equals(activePartner)) {
+                                renderConversation(merged);
+                            }
+                        }
+                    });
+                });
+            } catch (RejectedExecutionException e) {
+                System.err.println("Could not schedule history load: " + e.getMessage());
+            }
         }
-        chatArea.setText(sb.toString());
-        chatArea.positionCaret(chatArea.getLength());
     }
 
     public void appendIncomingMessage(TextMessage msg) {
@@ -101,8 +136,8 @@ public class ChatView extends BorderPane {
             return;
         }
         String partner = msg.getSender();
-        getOrLoadConversation(partner).add(msg);
-        FileStorage.saveMessage(currentUser, partner, msg);
+        conversations.computeIfAbsent(partner, p -> new ArrayList<>()).add(msg);
+        saveMessageAsync(currentUser, partner, msg);
         if (partner.equals(activePartner)) {
             chatArea.appendText(formatMessage(msg));
         }
@@ -118,6 +153,10 @@ public class ChatView extends BorderPane {
         headerLabel.setText(reason != null ? reason : "Disconnected from server");
     }
 
+    public void shutdown() {
+        storageExecutor.shutdown();
+    }
+
     private void handleSend() {
         if (disconnected || currentUser == null || activePartner == null) {
             return;
@@ -128,21 +167,34 @@ public class ChatView extends BorderPane {
         }
 
         TextMessage msg = new TextMessage(currentUser, activePartner, text);
-        getOrLoadConversation(activePartner).add(msg);
+        conversations.computeIfAbsent(activePartner, p -> new ArrayList<>()).add(msg);
         chatArea.appendText(formatMessage(msg));
         messageInput.clear();
 
-        FileStorage.saveMessage(currentUser, activePartner, msg);
+        saveMessageAsync(currentUser, activePartner, msg);
         if (onSendMessage != null) {
             onSendMessage.accept(msg);
         }
     }
 
-    private List<TextMessage> getOrLoadConversation(String partner) {
-        return conversations.computeIfAbsent(partner, p -> {
-            List<TextMessage> loaded = FileStorage.loadHistory(currentUser, p);
-            return loaded != null ? new ArrayList<>(loaded) : new ArrayList<>();
-        });
+    private void saveMessageAsync(String user, String partner, TextMessage msg) {
+        if (storageExecutor.isShutdown()) {
+            return;
+        }
+        try {
+            storageExecutor.execute(() -> FileStorage.saveMessage(user, partner, msg));
+        } catch (RejectedExecutionException e) {
+            System.err.println("Could not schedule history save: " + e.getMessage());
+        }
+    }
+
+    private void renderConversation(List<TextMessage> messages) {
+        StringBuilder sb = new StringBuilder();
+        for (TextMessage msg : messages) {
+            sb.append(formatMessage(msg));
+        }
+        chatArea.setText(sb.toString());
+        chatArea.positionCaret(chatArea.getLength());
     }
 
     private void setInputEnabled(boolean enabled) {

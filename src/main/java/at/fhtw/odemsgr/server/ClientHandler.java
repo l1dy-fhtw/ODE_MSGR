@@ -24,9 +24,8 @@ public class ClientHandler implements Runnable {
             while (true) {
                 Message msg = (Message) in.readObject();
                 switch (msg.getType()) {
-                    case LOGIN -> AuthService.handleLogin((SystemMessage) msg, this); // [PP1 - F1]
-                    case TEXT -> ChatService.handleText((TextMessage) msg);            // [PP1 - F2]
-                    // PP2–PP4: Add new cases calling new *Service classes here
+                    case LOGIN -> AuthService.handleLogin((SystemMessage) msg, this);
+                    case TEXT -> ChatService.handleText((TextMessage) msg);
                 }
             }
         } catch (IOException | ClassNotFoundException e) {
