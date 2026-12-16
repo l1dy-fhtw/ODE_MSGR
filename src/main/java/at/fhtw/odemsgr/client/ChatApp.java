@@ -125,6 +125,7 @@ public class ChatApp extends Application {
     @Override
     public void stop() {
         connection.disconnect();
+        chatView.shutdown();
     }
 
     public static void main(String[] args) {
