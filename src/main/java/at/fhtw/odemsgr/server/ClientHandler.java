@@ -24,12 +24,16 @@ public class ClientHandler implements Runnable {
             while (true) {
                 Message msg = (Message) in.readObject();
                 switch (msg.getType()) {
-                    case LOGIN -> AuthService.handleLogin((SystemMessage) msg, this);
+                    case LOGIN -> {
+                        AuthService.handleLogin((SystemMessage) msg, this);
+                        GroupService.sendGroupsTo(this);
+                    }
                     case TEXT -> {
                         if (username != null && username.equals(msg.getSender())) {
                             ChatService.handleText((TextMessage) msg);
                         }
                     }
+                    case GROUP_CREATE, GROUP_ADD, GROUP_REMOVE -> GroupService.handle((GroupMessage) msg, this);
                 }
             }
         } catch (IOException | ClassNotFoundException e) {
