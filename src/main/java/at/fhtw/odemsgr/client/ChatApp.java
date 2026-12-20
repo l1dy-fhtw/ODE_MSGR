@@ -49,9 +49,6 @@ public class ChatApp extends Application {
 
     private void startSession(String username, String password, String host, int port) {
         this.currentUser = username;
-        if (primaryStage != null) {
-            primaryStage.setTitle("ODE_MSGR - " + username);
-        }
         chatView.setStatusText("Connecting to " + host + ":" + port + "...");
         connection.connectAsync(
                 host,
@@ -72,6 +69,7 @@ public class ChatApp extends Application {
 
     private void handleLoginResponse(SystemMessage response) {
         if (response.isSuccess()) {
+            primaryStage.setTitle("ODE_MSGR - " + currentUser);
             primaryStage.getScene().setRoot(chatRoot);
         } else {
             connection.disconnect();

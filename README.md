@@ -82,8 +82,8 @@ flowchart LR
 
 ### PP1 – Must Haves *(Genügend)*
 - [x] **Login & Active Contact List *(Networking)*:** UserInnen können sich mit Username/Credentials am Server anmelden und sehen eine Liste aktiver Kontakte.
-- [ ] **Real-Time 1:1 Chat *(Multithreading)*:** UserInnen können einen Kontakt auswählen und in Echtzeit Textnachrichten senden und empfangen, ohne dass das GUI blockiert.
-- [ ] **Local Persistence *(File I/O)*:** Die Chat-Verläufe sowie User- und Gruppendaten werden lokal gespeichert und nach einem Neustart automatisch wieder geladen.
+- [x] **Real-Time 1:1 Chat *(Multithreading)*:** UserInnen können einen Kontakt auswählen und in Echtzeit Textnachrichten senden und empfangen, ohne dass das GUI blockiert.
+- [x] **Local Persistence *(File I/O)*:** Die Chat-Verläufe sowie User- und Gruppendaten werden lokal gespeichert und nach einem Neustart automatisch wieder geladen.
 
 ### PP2 – Should Haves *(Befriedigend)*
 - [ ] **Group Creation & Admin:** UserInnen können Gruppenchats erstellen (der Ersteller ist Admin) und andere Mitglieder zur Gruppe hinzufügen oder entfernen.

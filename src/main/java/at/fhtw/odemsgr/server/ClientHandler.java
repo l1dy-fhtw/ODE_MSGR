@@ -37,6 +37,12 @@ public class ClientHandler implements Runnable {
                 ServerMain.removeClient(username);
                 ServerMain.broadcastContacts();
             }
+        } finally {
+            try {
+                socket.close();
+            } catch (IOException e) {
+                System.err.println("Could not close client socket: " + e.getMessage());
+            }
         }
     }
 
@@ -44,6 +50,7 @@ public class ClientHandler implements Runnable {
         try {
             out.writeObject(msg);
             out.flush();
+            out.reset();
         } catch (IOException e) {
             System.err.println("Send error: " + e.getMessage());
         }
