@@ -1,11 +1,13 @@
 package at.fhtw.odemsgr.client;
 
+import at.fhtw.odemsgr.model.GroupMessage;
 import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.MessageType;
 import at.fhtw.odemsgr.model.SystemMessage;
 import at.fhtw.odemsgr.model.TextMessage;
 import javafx.application.Application;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
 import javafx.scene.control.ListView;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
@@ -16,6 +18,7 @@ public class ChatApp extends Application {
     private final ServerConnection connection = new ServerConnection();
     private final ListView<String> contactList = new ListView<>();
     private final ChatView chatView = new ChatView(connection::send);
+    private final GroupView groupView = new GroupView(connection::send);
     private String host;
     private int port;
     private final LoginView loginView = new LoginView((user, password) -> startSession(user, password, host, port));
@@ -36,9 +39,9 @@ public class ChatApp extends Application {
             }
         });
 
-        chatRoot = new BorderPane(chatView, null, null, null, contactList);
+        chatRoot = new BorderPane(chatView, null, groupView, null, contactList);
         stage.setTitle("ODE_MSGR");
-        stage.setScene(new Scene(loginView, 680, 440));
+        stage.setScene(new Scene(loginView, 880, 480));
         stage.show();
 
         String user = resolveParam("user", "chat.user", null);
@@ -57,6 +60,7 @@ public class ChatApp extends Application {
                 this::handleIncoming,
                 () -> {
                     chatView.setCurrentUser(username);
+                    groupView.setCurrentUser(username);
                     connection.send(new SystemMessage(MessageType.LOGIN, username, password, true, null));
                 },
                 this::handleDisconnect
@@ -91,11 +95,14 @@ public class ChatApp extends Application {
                         .toList();
                 String prev = contactList.getSelectionModel().getSelectedItem();
                 contactList.getItems().setAll(filtered);
+                groupView.setContacts(filtered);
                 if (prev != null && filtered.contains(prev)) {
                     contactList.getSelectionModel().select(prev);
                 }
             }
             case TEXT -> chatView.appendIncomingMessage((TextMessage) msg);
+            case GROUP_UPDATE -> groupView.applyUpdate((GroupMessage) msg);
+            case ERROR -> new Alert(Alert.AlertType.ERROR, ((SystemMessage) msg).getInfo()).show();
         }
     }
 
