@@ -27,7 +27,7 @@ public class AuthService {
     }
 
     private static String checkLogin(String user, String password) {
-        if (user == null || user.isBlank() || user.contains(";") || password == null || password.isEmpty()) {
+        if (user == null || user.isBlank() || user.contains(";") || user.contains("\n") || user.contains("\r") || password == null || password.isEmpty()) {
             return "Username and password required";
         }
         if (ServerMain.getClient(user) != null) {
