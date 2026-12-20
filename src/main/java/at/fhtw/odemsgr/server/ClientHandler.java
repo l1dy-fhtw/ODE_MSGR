@@ -25,7 +25,11 @@ public class ClientHandler implements Runnable {
                 Message msg = (Message) in.readObject();
                 switch (msg.getType()) {
                     case LOGIN -> AuthService.handleLogin((SystemMessage) msg, this);
-                    case TEXT -> ChatService.handleText((TextMessage) msg);
+                    case TEXT -> {
+                        if (username != null && username.equals(msg.getSender())) {
+                            ChatService.handleText((TextMessage) msg);
+                        }
+                    }
                 }
             }
         } catch (IOException | ClassNotFoundException e) {
