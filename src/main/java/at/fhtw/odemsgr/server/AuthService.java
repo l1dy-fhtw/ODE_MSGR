@@ -16,7 +16,7 @@ public class AuthService {
 
     public static synchronized void handleLogin(SystemMessage msg, ClientHandler client) {
         String user = msg.getSender();
-        String error = checkLogin(user, msg.getInfo());
+        String error = client.getUsername() != null ? "Already logged in on this connection" : checkLogin(user, msg.getInfo());
         client.send(new SystemMessage(MessageType.LOGIN, "SERVER", error == null ? "OK" : error, error == null, null));
         if (error != null) {
             return;
