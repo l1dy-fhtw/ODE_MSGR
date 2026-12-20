@@ -43,16 +43,11 @@ public class ChatApp extends Application {
 
         String user = resolveParam("user", "chat.user", null);
         if (user != null && !user.isBlank()) {
-            stage.getScene().setRoot(chatRoot);
-            startSession(user.trim(), "", host, port);
+            startSession(user.trim(), resolveParam("password", "chat.password", ""), host, port);
         }
     }
 
-    public void startSession(String username, String host, int port) {
-        startSession(username, "", host, port);
-    }
-
-    public void startSession(String username, String password, String host, int port) {
+    private void startSession(String username, String password, String host, int port) {
         this.currentUser = username;
         if (primaryStage != null) {
             primaryStage.setTitle("ODE_MSGR - " + username);
