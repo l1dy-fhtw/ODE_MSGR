@@ -4,6 +4,7 @@ public enum MessageType {
     LOGIN,
     CONTACT_LIST,
     TEXT,
+    IMAGE,
     GROUP_CREATE,
     GROUP_ADD,
     GROUP_REMOVE,
