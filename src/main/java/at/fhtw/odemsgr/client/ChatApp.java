@@ -1,6 +1,7 @@
 package at.fhtw.odemsgr.client;
 
 import at.fhtw.odemsgr.model.GroupMessage;
+import at.fhtw.odemsgr.model.ImageMessage;
 import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.MessageType;
 import at.fhtw.odemsgr.model.SystemMessage;
@@ -109,6 +110,7 @@ public class ChatApp extends Application {
                 }
             }
             case TEXT -> chatView.appendIncomingMessage((TextMessage) msg);
+            case IMAGE -> chatView.appendIncomingImage((ImageMessage) msg);
             case GROUP_UPDATE -> {
                 GroupMessage update = (GroupMessage) msg;
                 groupView.applyUpdate(update);
