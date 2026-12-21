@@ -71,6 +71,8 @@ public class GroupIntegrationTest {
 
             alice.send(MessageType.GROUP_CREATE, "team", null);
             awaitError(alice, "Group name already taken");
+            alice.send(MessageType.GROUP_CREATE, "two\nlines", null);
+            awaitError(alice, "Invalid group name");
 
             alice.send(MessageType.GROUP_ADD, "team", "bob");
             awaitUpdate(alice, "team", List.of("alice", "bob"));
@@ -93,10 +95,7 @@ public class GroupIntegrationTest {
             carol.send(MessageType.GROUP_ADD, "team", "carol");
             awaitError(carol, "Group not found");
 
-            disconnectAll();
-            server.destroy();
-            server.waitFor();
-            server = startServer(dir, port);
+            restartServer(dir, port);
 
             Client aliceAgain = login("alice", port);
             awaitUpdate(aliceAgain, "team", List.of("alice", "bob"));
@@ -104,6 +103,28 @@ public class GroupIntegrationTest {
             Client carolAgain = login("carol", port);
             carolAgain.send(MessageType.GROUP_CREATE, "solo", null);
             awaitUpdate(carolAgain, "solo", List.of("carol"));
+
+            Path groupsFile = dir.resolve("data").resolve("groups.txt");
+            Path blockedTempFile = dir.resolve("data").resolve("groups.txt.tmp");
+            Files.createDirectory(blockedTempFile);
+            String savedGroups = Files.readString(groupsFile);
+            aliceAgain.send(MessageType.GROUP_REMOVE, "team", "bob");
+            awaitError(aliceAgain, "Group change could not be saved");
+            aliceAgain.send(MessageType.GROUP_CREATE, "unsaved", null);
+            awaitError(aliceAgain, "Group change could not be saved");
+            Client bobAgain = login("bob", port);
+            awaitUpdate(bobAgain, "team", List.of("alice", "bob"));
+            check(savedGroups.equals(Files.readString(groupsFile)), "Failed save should not change groups.txt");
+            Files.delete(blockedTempFile);
+
+            String damagedGroups = savedGroups + "damaged line" + System.lineSeparator();
+            Files.writeString(groupsFile, damagedGroups);
+            restartServer(dir, port);
+            Client aliceDamaged = login("alice", port);
+            awaitUpdate(aliceDamaged, "team", List.of("alice", "bob"));
+            aliceDamaged.send(MessageType.GROUP_CREATE, "other", null);
+            awaitError(aliceDamaged, "Group change could not be saved");
+            check(damagedGroups.equals(Files.readString(groupsFile)), "Damaged groups.txt should not be overwritten");
 
             System.out.println("ALL GROUP INTEGRATION TESTS PASSED");
             exitCode = 0;
@@ -130,6 +151,13 @@ public class GroupIntegrationTest {
                 .directory(dir.toFile())
                 .inheritIO()
                 .start();
+    }
+
+    private static void restartServer(Path dir, int port) throws IOException, InterruptedException {
+        disconnectAll();
+        server.destroy();
+        server.waitFor();
+        server = startServer(dir, port);
     }
 
     private static Client login(String name, int port) throws IOException, InterruptedException {

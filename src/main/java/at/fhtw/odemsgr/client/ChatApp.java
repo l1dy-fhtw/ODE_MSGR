@@ -70,6 +70,7 @@ public class ChatApp extends Application {
     private void handleDisconnect(String reason) {
         loginView.showError(reason);
         chatView.setDisconnected(reason);
+        groupView.setDisable(true);
     }
 
     private void handleLoginResponse(SystemMessage response) {
