@@ -1,40 +1,43 @@
 package at.fhtw.odemsgr.client;
 
+import at.fhtw.odemsgr.model.ImageMessage;
+import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.TextMessage;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.stage.FileChooser;
 
+import java.io.File;
 import java.io.IOException;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 
 public class ChatView extends BorderPane {
-    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
-
-    private final Consumer<TextMessage> onSendMessage;
+    private final Consumer<Message> onSendMessage;
     private final Label headerLabel = new Label("Select a contact to start chatting");
-    private final TextArea chatArea = new TextArea();
+    private final ChatMessagePane messagePane = new ChatMessagePane(this::handleSaveImage);
     private final TextField messageInput = new TextField();
+    private final Button sendImageButton = new Button("Send Image");
     private final Button sendButton = new Button("Send");
 
-    private final Map<String, List<TextMessage>> conversations = new HashMap<>();
+    private final Map<String, List<Message>> conversations = new HashMap<>();
     private final Set<String> loadedConversations = new HashSet<>();
     private final Set<TextMessage> unsavedGroupMessages = new HashSet<>();
     // Finish queued writes after shutdown without blocking the JavaFX thread.
@@ -45,25 +48,23 @@ public class ChatView extends BorderPane {
     private boolean activeIsGroup = false;
     private boolean disconnected = false;
 
-    public ChatView(Consumer<TextMessage> onSendMessage) {
+    public ChatView(Consumer<Message> onSendMessage) {
         this.onSendMessage = onSendMessage;
 
         headerLabel.setPadding(new Insets(8));
         headerLabel.setStyle("-fx-font-weight: bold;");
 
-        chatArea.setEditable(false);
-        chatArea.setWrapText(true);
-
         messageInput.setPromptText("Type a message...");
         HBox.setHgrow(messageInput, Priority.ALWAYS);
         messageInput.setOnAction(e -> handleSend());
+        sendImageButton.setOnAction(e -> handleSendImage());
         sendButton.setOnAction(e -> handleSend());
 
-        HBox inputBar = new HBox(8, messageInput, sendButton);
+        HBox inputBar = new HBox(8, messageInput, sendImageButton, sendButton);
         inputBar.setPadding(new Insets(8));
 
         setTop(headerLabel);
-        setCenter(chatArea);
+        setCenter(messagePane);
         setBottom(inputBar);
 
         setInputEnabled(false);
@@ -78,7 +79,7 @@ public class ChatView extends BorderPane {
         loadedConversations.clear();
         unsavedGroupMessages.clear();
         messageInput.clear();
-        chatArea.clear();
+        messagePane.clear();
         headerLabel.setText("Logged in as " + username + " — select a contact");
         setInputEnabled(false);
     }
@@ -113,31 +114,31 @@ public class ChatView extends BorderPane {
             setInputEnabled(true);
         }
 
-        List<TextMessage> messages = conversations.computeIfAbsent(key, k -> new ArrayList<>());
-        renderConversation(messages);
+        List<Message> messages = conversations.computeIfAbsent(key, k -> new ArrayList<>());
+        messagePane.setMessages(messages);
         if (loadedConversations.add(key)) {
             loadHistoryAsync(currentUser, target, isGroup, messages);
         }
     }
 
     public void closeGroup(String group) {
-        if (activeIsGroup && activePartner.equals(group)) {
+        if (activeIsGroup && group != null && group.equals(activePartner)) {
             activePartner = null;
             activeIsGroup = false;
-            chatArea.clear();
+            messagePane.clear();
             messageInput.clear();
             setInputEnabled(false);
             headerLabel.setText("You are no longer a member of " + group);
         }
     }
 
-    private void loadHistoryAsync(String user, String target, boolean isGroup, List<TextMessage> messages) {
+    private void loadHistoryAsync(String user, String target, boolean isGroup, List<Message> messages) {
         String key = conversationKey(target, isGroup);
         // Earlier successful saves are already on disk. Keep later arrivals, even identical texts.
         int previousCount = messages.size();
         storageExecutor.execute(() -> {
             try {
-                List<TextMessage> history = isGroup
+                List<? extends Message> history = isGroup
                         ? GroupHistoryStorage.loadHistory(user, target)
                         : FileStorage.loadHistory(user, target);
                 Platform.runLater(() -> {
@@ -145,10 +146,11 @@ public class ChatView extends BorderPane {
                     if (conversations.get(key) != messages || history.isEmpty()) {
                         return;
                     }
-                    messages.subList(0, previousCount).removeIf(msg -> !unsavedGroupMessages.contains(msg));
+                    messages.subList(0, previousCount).removeIf(
+                            msg -> msg instanceof TextMessage && !unsavedGroupMessages.contains(msg));
                     messages.addAll(0, history);
                     if (target.equals(activePartner) && isGroup == activeIsGroup) {
-                        renderConversation(messages);
+                        messagePane.setMessages(messages);
                     }
                 });
             } catch (IOException e) {
@@ -171,6 +173,19 @@ public class ChatView extends BorderPane {
         }
         String target = msg.isGroup() ? msg.getReceiver() : msg.getSender();
         appendMessage(target, msg);
+    }
+
+    public void appendIncomingImage(ImageMessage msg) {
+        if (msg == null || storageExecutor.isShutdown() || currentUser == null
+                || msg.getSender() == null || msg.getReceiver() == null) {
+            return;
+        }
+        String target = msg.isGroup() ? msg.getReceiver() : msg.getSender();
+        String key = conversationKey(target, msg.isGroup());
+        conversations.computeIfAbsent(key, k -> new ArrayList<>()).add(msg);
+        if (msg.isGroup() == activeIsGroup && target.equals(activePartner)) {
+            messagePane.appendMessage(msg);
+        }
     }
 
     public String getActivePartner() {
@@ -205,20 +220,108 @@ public class ChatView extends BorderPane {
         }
     }
 
+    private void handleSendImage() {
+        if (disconnected || currentUser == null || activePartner == null || storageExecutor.isShutdown()) {
+            return;
+        }
+
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Select Image to Send");
+        chooser.getExtensionFilters().add(
+                new FileChooser.ExtensionFilter("Images (*.png, *.jpg, *.jpeg)", "*.png", "*.jpg", "*.jpeg")
+        );
+        File file = chooser.showOpenDialog(getScene() != null ? getScene().getWindow() : null);
+        if (file == null) {
+            return;
+        }
+
+        String sender = currentUser;
+        String target = activePartner;
+        boolean isGroup = activeIsGroup;
+        String key = conversationKey(target, isGroup);
+        String fileName = file.getName();
+        Path sourcePath = file.toPath();
+
+        try {
+            storageExecutor.execute(() -> {
+                try {
+                    byte[] bytes = ImageIOHelper.readAndValidateImage(sourcePath);
+                    Platform.runLater(() -> {
+                        if (!sender.equals(currentUser) || disconnected) {
+                            return;
+                        }
+                        ImageMessage imgMsg = new ImageMessage(sender, target, fileName, bytes, isGroup);
+                        conversations.computeIfAbsent(key, k -> new ArrayList<>()).add(imgMsg);
+                        if (target.equals(activePartner) && isGroup == activeIsGroup) {
+                            messagePane.appendMessage(imgMsg);
+                        }
+                        if (onSendMessage != null) {
+                            onSendMessage.accept(imgMsg);
+                        }
+                    });
+                } catch (IllegalArgumentException | IOException ex) {
+                    Platform.runLater(() -> showErrorAlert("Cannot send image", ex.getMessage()));
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            System.err.println("Could not schedule image read: " + e.getMessage());
+        }
+    }
+
+    private void handleSaveImage(ImageMessage msg) {
+        if (msg == null || storageExecutor.isShutdown()) {
+            return;
+        }
+
+        String initialName = ImageMessage.sanitizeFileName(msg.getFileName());
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Save Image");
+        chooser.setInitialFileName(initialName);
+        String lower = initialName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".png")) {
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("PNG Image (*.png)", "*.png"));
+        } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("JPEG Image (*.jpg, *.jpeg)", "*.jpg", "*.jpeg"));
+        }
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("All Files", "*.*"));
+
+        File targetFile = chooser.showSaveDialog(getScene() != null ? getScene().getWindow() : null);
+        if (targetFile == null) {
+            return;
+        }
+
+        byte[] bytes = msg.getImageBytes();
+        Path targetPath = targetFile.toPath();
+        String savedName = targetFile.getName();
+
+        try {
+            storageExecutor.execute(() -> {
+                try {
+                    ImageIOHelper.saveImage(targetPath, bytes);
+                    Platform.runLater(() -> headerLabel.setText("Saved image to " + savedName));
+                } catch (IOException ex) {
+                    Platform.runLater(() -> showErrorAlert("Could not save image", ex.getMessage()));
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            System.err.println("Could not schedule image save: " + e.getMessage());
+        }
+    }
+
     private void appendMessage(String target, TextMessage msg) {
         if (storageExecutor.isShutdown()) {
             return;
         }
         String key = conversationKey(target, msg.isGroup());
-        List<TextMessage> messages = conversations.computeIfAbsent(key, k -> new ArrayList<>());
+        List<Message> messages = conversations.computeIfAbsent(key, k -> new ArrayList<>());
         messages.add(msg);
         if (target.equals(activePartner) && msg.isGroup() == activeIsGroup) {
-            chatArea.appendText(formatMessage(msg));
+            messagePane.appendMessage(msg);
         }
         saveMessageAsync(currentUser, target, msg, messages);
     }
 
-    private void saveMessageAsync(String user, String target, TextMessage msg, List<TextMessage> messages) {
+    private void saveMessageAsync(String user, String target, TextMessage msg, List<Message> messages) {
         storageExecutor.execute(() -> {
             if (!msg.isGroup()) {
                 FileStorage.saveMessage(user, target, msg);
@@ -237,28 +340,23 @@ public class ChatView extends BorderPane {
         });
     }
 
-    private static String conversationKey(String target, boolean isGroup) {
-        return (isGroup ? "group:" : "dm:") + target;
-    }
-
-    private void renderConversation(List<TextMessage> messages) {
-        StringBuilder sb = new StringBuilder();
-        for (TextMessage msg : messages) {
-            sb.append(formatMessage(msg));
-        }
-        chatArea.setText(sb.toString());
-        chatArea.positionCaret(chatArea.getLength());
-    }
-
     private void setInputEnabled(boolean enabled) {
         messageInput.setDisable(!enabled);
+        sendImageButton.setDisable(!enabled);
         sendButton.setDisable(!enabled);
     }
 
-    private String formatMessage(TextMessage msg) {
-        String time = Instant.ofEpochMilli(msg.getTimestamp())
-                .atZone(ZoneId.systemDefault())
-                .format(TIME_FORMAT);
-        return "[" + time + "] " + msg.getSender() + ": " + msg.getText() + "\n";
+    private void showErrorAlert(String title, String message) {
+        Alert alert = new Alert(Alert.AlertType.ERROR, message);
+        alert.setTitle(title);
+        alert.setHeaderText(null);
+        if (getScene() != null && getScene().getWindow() != null) {
+            alert.initOwner(getScene().getWindow());
+        }
+        alert.showAndWait();
+    }
+
+    private static String conversationKey(String target, boolean isGroup) {
+        return (isGroup ? "group:" : "dm:") + target;
     }
 }
