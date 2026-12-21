@@ -51,6 +51,8 @@ public class ImageIntegrationTest {
         (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0,
         0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
         0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+        (byte) 0xFF, (byte) 0xC0, 0x00, 0x0B, 0x08,
+        0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
         (byte) 0xFF, (byte) 0xD9
     };
 
@@ -225,10 +227,19 @@ public class ImageIntegrationTest {
             Files.writeString(fakePng, "not really png bytes", StandardCharsets.UTF_8);
             assertThrowsIllegalArg(() -> ImageIOHelper.readAndValidateImage(fakePng), "Reject fake .png magic bytes");
 
+            byte[] bombPng = Arrays.copyOf(VALID_PNG, VALID_PNG.length);
+            bombPng[16] = 0x00; bombPng[17] = 0x00; bombPng[18] = 0x4E; bombPng[19] = 0x20;
+            bombPng[20] = 0x00; bombPng[21] = 0x00; bombPng[22] = 0x4E; bombPng[23] = 0x20;
+            Path bombFile = Files.createTempFile("odemsgr-bomb-", ".png");
+            tempFiles.add(bombFile);
+            Files.write(bombFile, bombPng);
+            assertThrowsIllegalArg(() -> ImageIOHelper.readAndValidateImage(bombFile), "Reject 20000x20000 PNG bomb");
+
             byte[] oversized = Arrays.copyOf(VALID_PNG, ImageMessage.MAX_IMAGE_BYTES + 1);
             alice.send(new ImageMessage(aliceName, bobName, "notes.txt", VALID_PNG, false));
             alice.send(new ImageMessage(aliceName, bobName, "fake.png", "bad bytes".getBytes(StandardCharsets.UTF_8), false));
             alice.send(new ImageMessage(aliceName, bobName, "huge.png", oversized, false));
+            alice.send(new ImageMessage(aliceName, bobName, "bomb.png", bombPng, false));
             alice.send(new ImageMessage(bobName, charlieName, "spoof.png", VALID_PNG, false));
             alice.send(new ImageMessage(aliceName, "OfflineUser", "offline.png", VALID_PNG, false));
 
