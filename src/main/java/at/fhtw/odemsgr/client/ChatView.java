@@ -11,6 +11,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -22,7 +23,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 
 public class ChatView extends BorderPane {
@@ -35,14 +35,14 @@ public class ChatView extends BorderPane {
     private final Button sendButton = new Button("Send");
 
     private final Map<String, List<TextMessage>> conversations = new HashMap<>();
-    private final Set<String> loadedPartners = new HashSet<>();
-    private final ExecutorService storageExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "ChatView-Storage");
-        t.setDaemon(true);
-        return t;
-    });
+    private final Set<String> loadedConversations = new HashSet<>();
+    private final Set<TextMessage> unsavedGroupMessages = new HashSet<>();
+    // Finish queued writes after shutdown without blocking the JavaFX thread.
+    private final ExecutorService storageExecutor = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().name("ChatView-Storage").daemon(false).factory());
     private String currentUser;
     private String activePartner;
+    private boolean activeIsGroup = false;
     private boolean disconnected = false;
 
     public ChatView(Consumer<TextMessage> onSendMessage) {
@@ -72,9 +72,12 @@ public class ChatView extends BorderPane {
     public void setCurrentUser(String username) {
         this.currentUser = username;
         this.activePartner = null;
+        this.activeIsGroup = false;
         this.disconnected = false;
         conversations.clear();
-        loadedPartners.clear();
+        loadedConversations.clear();
+        unsavedGroupMessages.clear();
+        messageInput.clear();
         chatArea.clear();
         headerLabel.setText("Logged in as " + username + " — select a contact");
         setInputEnabled(false);
@@ -85,62 +88,89 @@ public class ChatView extends BorderPane {
     }
 
     public void openConversation(String partner) {
-        if (partner == null || partner.isBlank() || currentUser == null || partner.equals(currentUser)) {
+        openConversation(partner, false);
+    }
+
+    public void openConversation(String target, boolean isGroup) {
+        if (target == null || target.isBlank() || currentUser == null || (!isGroup && target.equals(currentUser))) {
             return;
         }
-        if (partner.equals(activePartner)) {
-            if (!disconnected) {
-                setInputEnabled(true);
-            }
+        String key = conversationKey(target, isGroup);
+        if (storageExecutor.isShutdown()) {
             return;
         }
-        activePartner = partner;
+        boolean sameChat = target.equals(activePartner) && isGroup == activeIsGroup;
+        if (sameChat && loadedConversations.contains(key)) {
+            return;
+        }
+        if (!sameChat) {
+            messageInput.clear();
+        }
+        activePartner = target;
+        activeIsGroup = isGroup;
         if (!disconnected) {
-            headerLabel.setText("Chat with " + partner);
+            headerLabel.setText((isGroup ? "Group: " : "Chat with ") + target);
             setInputEnabled(true);
         }
 
-        List<TextMessage> currentMessages = conversations.computeIfAbsent(partner, p -> new ArrayList<>());
-        renderConversation(currentMessages);
-
-        if (loadedPartners.add(partner) && !storageExecutor.isShutdown()) {
-            String userSnapshot = currentUser;
-            int liveCountAtLoad = currentMessages.size();
-            try {
-                storageExecutor.execute(() -> {
-                    List<TextMessage> diskHistory = FileStorage.loadHistory(userSnapshot, partner);
-                    Platform.runLater(() -> {
-                        if (!userSnapshot.equals(currentUser)) {
-                            return;
-                        }
-                        if (diskHistory != null && !diskHistory.isEmpty()) {
-                            List<TextMessage> existing = conversations.computeIfAbsent(partner, p -> new ArrayList<>());
-                            int safeOffset = Math.min(liveCountAtLoad, existing.size());
-                            List<TextMessage> merged = new ArrayList<>(diskHistory);
-                            merged.addAll(existing.subList(safeOffset, existing.size()));
-                            conversations.put(partner, merged);
-                            if (partner.equals(activePartner)) {
-                                renderConversation(merged);
-                            }
-                        }
-                    });
-                });
-            } catch (RejectedExecutionException e) {
-                System.err.println("Could not schedule history load: " + e.getMessage());
-            }
+        List<TextMessage> messages = conversations.computeIfAbsent(key, k -> new ArrayList<>());
+        renderConversation(messages);
+        if (loadedConversations.add(key)) {
+            loadHistoryAsync(currentUser, target, isGroup, messages);
         }
     }
 
+    public void closeGroup(String group) {
+        if (activeIsGroup && activePartner.equals(group)) {
+            activePartner = null;
+            activeIsGroup = false;
+            chatArea.clear();
+            messageInput.clear();
+            setInputEnabled(false);
+            headerLabel.setText("You are no longer a member of " + group);
+        }
+    }
+
+    private void loadHistoryAsync(String user, String target, boolean isGroup, List<TextMessage> messages) {
+        String key = conversationKey(target, isGroup);
+        // Earlier successful saves are already on disk. Keep later arrivals, even identical texts.
+        int previousCount = messages.size();
+        storageExecutor.execute(() -> {
+            try {
+                List<TextMessage> history = isGroup
+                        ? GroupHistoryStorage.loadHistory(user, target)
+                        : FileStorage.loadHistory(user, target);
+                Platform.runLater(() -> {
+                    // A new login creates a different list, even for the same username.
+                    if (conversations.get(key) != messages || history.isEmpty()) {
+                        return;
+                    }
+                    messages.subList(0, previousCount).removeIf(msg -> !unsavedGroupMessages.contains(msg));
+                    messages.addAll(0, history);
+                    if (target.equals(activePartner) && isGroup == activeIsGroup) {
+                        renderConversation(messages);
+                    }
+                });
+            } catch (IOException e) {
+                System.err.println("Could not load group history: " + e.getMessage());
+                Platform.runLater(() -> {
+                    if (conversations.get(key) == messages) {
+                        loadedConversations.remove(key);
+                    }
+                });
+            }
+        });
+    }
+
     public void appendIncomingMessage(TextMessage msg) {
-        if (msg == null || currentUser == null || msg.getSender() == null) {
+        if (msg == null || currentUser == null || msg.getSender() == null || msg.getSender().isBlank()
+                || msg.getText() == null || msg.getText().isBlank() || msg.getTimestamp() < 0
+                || msg.getReceiver() == null || msg.getReceiver().isBlank()
+                || currentUser.equals(msg.getSender()) || (!msg.isGroup() && !currentUser.equals(msg.getReceiver()))) {
             return;
         }
-        String partner = msg.getSender();
-        conversations.computeIfAbsent(partner, p -> new ArrayList<>()).add(msg);
-        saveMessageAsync(currentUser, partner, msg);
-        if (partner.equals(activePartner)) {
-            chatArea.appendText(formatMessage(msg));
-        }
+        String target = msg.isGroup() ? msg.getReceiver() : msg.getSender();
+        appendMessage(target, msg);
     }
 
     public String getActivePartner() {
@@ -154,38 +184,61 @@ public class ChatView extends BorderPane {
     }
 
     public void shutdown() {
+        setInputEnabled(false);
         storageExecutor.shutdown();
     }
 
     private void handleSend() {
-        if (disconnected || currentUser == null || activePartner == null) {
+        if (disconnected || storageExecutor.isShutdown() || currentUser == null || activePartner == null) {
             return;
         }
         String text = messageInput.getText().trim();
-        if (text.isEmpty()) {
+        if (text.isBlank()) {
             return;
         }
 
-        TextMessage msg = new TextMessage(currentUser, activePartner, text);
-        conversations.computeIfAbsent(activePartner, p -> new ArrayList<>()).add(msg);
-        chatArea.appendText(formatMessage(msg));
+        TextMessage msg = new TextMessage(currentUser, activePartner, text, activeIsGroup);
+        appendMessage(activePartner, msg);
         messageInput.clear();
-
-        saveMessageAsync(currentUser, activePartner, msg);
         if (onSendMessage != null) {
             onSendMessage.accept(msg);
         }
     }
 
-    private void saveMessageAsync(String user, String partner, TextMessage msg) {
+    private void appendMessage(String target, TextMessage msg) {
         if (storageExecutor.isShutdown()) {
             return;
         }
-        try {
-            storageExecutor.execute(() -> FileStorage.saveMessage(user, partner, msg));
-        } catch (RejectedExecutionException e) {
-            System.err.println("Could not schedule history save: " + e.getMessage());
+        String key = conversationKey(target, msg.isGroup());
+        List<TextMessage> messages = conversations.computeIfAbsent(key, k -> new ArrayList<>());
+        messages.add(msg);
+        if (target.equals(activePartner) && msg.isGroup() == activeIsGroup) {
+            chatArea.appendText(formatMessage(msg));
         }
+        saveMessageAsync(currentUser, target, msg, messages);
+    }
+
+    private void saveMessageAsync(String user, String target, TextMessage msg, List<TextMessage> messages) {
+        storageExecutor.execute(() -> {
+            if (!msg.isGroup()) {
+                FileStorage.saveMessage(user, target, msg);
+                return;
+            }
+            try {
+                GroupHistoryStorage.saveMessage(user, target, msg);
+            } catch (IOException e) {
+                System.err.println("Could not save group message: " + e.getMessage());
+                Platform.runLater(() -> {
+                    if (conversations.get(conversationKey(target, true)) == messages) {
+                        unsavedGroupMessages.add(msg);
+                    }
+                });
+            }
+        });
+    }
+
+    private static String conversationKey(String target, boolean isGroup) {
+        return (isGroup ? "group:" : "dm:") + target;
     }
 
     private void renderConversation(List<TextMessage> messages) {
