@@ -27,7 +27,7 @@ public final class GroupHistoryStorage {
     public static synchronized void saveMessage(String currentUser, String groupId, TextMessage message)
             throws IOException {
         Path file = historyFile(currentUser, groupId);
-        if (message == null || !groupId.equals(message.getReceiver())
+        if (message == null || !message.isGroup() || !groupId.equals(message.getReceiver())
                 || isBlank(message.getSender()) || isBlank(message.getText()) || message.getTimestamp() < 0) {
             throw new IllegalArgumentException("Invalid group message");
         }
@@ -88,7 +88,7 @@ public final class GroupHistoryStorage {
         if (timestamp < 0 || sender.isBlank() || text.isBlank()) {
             throw new IllegalArgumentException("Invalid group message");
         }
-        return new TextMessage(sender, groupId, text, timestamp);
+        return new TextMessage(sender, groupId, text, true, timestamp);
     }
 
     private static Path historyFile(String currentUser, String groupId) {
