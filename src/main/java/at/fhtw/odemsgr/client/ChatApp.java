@@ -43,6 +43,7 @@ public class ChatApp extends Application {
 
         String user = resolveParam("user", "chat.user", null);
         if (user != null && !user.isBlank()) {
+            loginView.showConnecting();
             startSession(user.trim(), resolveParam("password", "chat.password", ""), host, port);
         }
     }
