@@ -3,6 +3,7 @@ package at.fhtw.odemsgr.client;
 import at.fhtw.odemsgr.model.ImageMessage;
 import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.TextMessage;
+import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.scene.control.Alert;
@@ -13,6 +14,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.stage.FileChooser;
+import javafx.util.Duration;
 
 import java.io.File;
 import java.io.IOException;
@@ -47,6 +49,7 @@ public class ChatView extends BorderPane {
     private String activePartner;
     private boolean activeIsGroup = false;
     private boolean disconnected = false;
+    private PauseTransition statusResetTimer;
 
     public ChatView(Consumer<Message> onSendMessage) {
         this.onSendMessage = onSendMessage;
@@ -71,6 +74,7 @@ public class ChatView extends BorderPane {
     }
 
     public void setCurrentUser(String username) {
+        stopStatusTimer();
         this.currentUser = username;
         this.activePartner = null;
         this.activeIsGroup = false;
@@ -107,10 +111,11 @@ public class ChatView extends BorderPane {
         if (!sameChat) {
             messageInput.clear();
         }
+        stopStatusTimer();
         activePartner = target;
         activeIsGroup = isGroup;
         if (!disconnected) {
-            headerLabel.setText((isGroup ? "Group: " : "Chat with ") + target);
+            headerLabel.setText(activeHeaderTitle());
             setInputEnabled(true);
         }
 
@@ -123,6 +128,7 @@ public class ChatView extends BorderPane {
 
     public void closeGroup(String group) {
         if (activeIsGroup && group != null && group.equals(activePartner)) {
+            stopStatusTimer();
             activePartner = null;
             activeIsGroup = false;
             messagePane.clear();
@@ -200,14 +206,17 @@ public class ChatView extends BorderPane {
     }
 
     public void setDisconnected(String reason) {
+        stopStatusTimer();
         disconnected = true;
         setInputEnabled(false);
         headerLabel.setText(reason != null ? reason : "Disconnected from server");
     }
 
     public void shutdown() {
+        stopStatusTimer();
         setInputEnabled(false);
         storageExecutor.shutdown();
+        messagePane.shutdown();
     }
 
     private void handleSend() {
@@ -308,7 +317,7 @@ public class ChatView extends BorderPane {
             storageExecutor.execute(() -> {
                 try {
                     ImageIOHelper.saveImage(targetPath, bytes);
-                    Platform.runLater(() -> headerLabel.setText("Saved image to " + savedName));
+                    Platform.runLater(() -> showTemporaryStatus("Saved image to " + savedName));
                 } catch (IOException ex) {
                     Platform.runLater(() -> showErrorAlert("Could not save image", ex.getMessage()));
                 }
@@ -361,6 +370,35 @@ public class ChatView extends BorderPane {
         }
     }
 
+    private void showTemporaryStatus(String status) {
+        stopStatusTimer();
+        headerLabel.setText(status);
+        PauseTransition timer = new PauseTransition(Duration.seconds(3));
+        timer.setOnFinished(e -> {
+            if (!disconnected && status.equals(headerLabel.getText())) {
+                headerLabel.setText(activeHeaderTitle());
+            }
+        });
+        statusResetTimer = timer;
+        timer.play();
+    }
+
+    private void stopStatusTimer() {
+        if (statusResetTimer != null) {
+            statusResetTimer.stop();
+            statusResetTimer = null;
+        }
+    }
+
+    private String activeHeaderTitle() {
+        if (activePartner != null) {
+            return (activeIsGroup ? "Group: " : "Chat with ") + activePartner;
+        }
+        if (currentUser != null) {
+            return "Logged in as " + currentUser + " — select a contact";
+        }
+        return "Select a contact to start chatting";
+    }
     private void setInputEnabled(boolean enabled) {
         messageInput.setDisable(!enabled);
         sendImageButton.setDisable(!enabled);

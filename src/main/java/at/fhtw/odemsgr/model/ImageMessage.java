@@ -6,6 +6,8 @@ import java.util.Locale;
 public class ImageMessage extends Message {
     private static final long serialVersionUID = 1L;
     public static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+    public static final int MAX_IMAGE_DIMENSION = 4096;
+    public static final long MAX_IMAGE_PIXELS = 16_777_216L;
 
     private static final byte[] PNG_MAGIC = {
         (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
@@ -102,7 +104,94 @@ public class ImageMessage extends Message {
         if (!hasValidMagicBytes(cleanName, bytes)) {
             return "File content does not match a valid PNG or JPEG image";
         }
+        int[] dims = readImageDimensions(cleanName, bytes);
+        if (dims == null) {
+            return "Could not read valid PNG or JPEG image dimensions";
+        }
+        if (dims[0] > MAX_IMAGE_DIMENSION || dims[1] > MAX_IMAGE_DIMENSION
+                || (long) dims[0] * dims[1] > MAX_IMAGE_PIXELS) {
+            return "Image dimensions exceed maximum of " + MAX_IMAGE_DIMENSION + "x" + MAX_IMAGE_DIMENSION + " pixels";
+        }
         return null;
+    }
+
+    public static int[] readImageDimensions(String fileName, byte[] bytes) {
+        if (fileName == null || bytes == null) {
+            return null;
+        }
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".png")) {
+            if (bytes.length < 24 || !startsWith(bytes, PNG_MAGIC)) {
+                return null;
+            }
+            if (readIntBE(bytes, 8) != 13
+                    || bytes[12] != 'I' || bytes[13] != 'H'
+                    || bytes[14] != 'D' || bytes[15] != 'R') {
+                return null;
+            }
+            int width = readIntBE(bytes, 16);
+            int height = readIntBE(bytes, 20);
+            return width > 0 && height > 0 ? new int[] { width, height } : null;
+        }
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            if (bytes.length < 4 || (bytes[0] & 0xFF) != 0xFF || (bytes[1] & 0xFF) != 0xD8) {
+                return null;
+            }
+            int i = 2;
+            while (i < bytes.length) {
+                if ((bytes[i] & 0xFF) != 0xFF) {
+                    return null;
+                }
+                while (i < bytes.length && (bytes[i] & 0xFF) == 0xFF) {
+                    i++;
+                }
+                if (i >= bytes.length) {
+                    return null;
+                }
+                int marker = bytes[i++] & 0xFF;
+                if (marker == 0xD9 || marker == 0xDA) {
+                    return null;
+                }
+                if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+                    continue;
+                }
+                if (i + 2 > bytes.length) {
+                    return null;
+                }
+                int segmentLength = readUnsignedShortBE(bytes, i);
+                if (segmentLength < 2 || i + segmentLength > bytes.length) {
+                    return null;
+                }
+                if (isJpegSofMarker(marker)) {
+                    if (segmentLength < 7 || i + 7 > bytes.length) {
+                        return null;
+                    }
+                    int height = readUnsignedShortBE(bytes, i + 3);
+                    int width = readUnsignedShortBE(bytes, i + 5);
+                    return width > 0 && height > 0 ? new int[] { width, height } : null;
+                }
+                i += segmentLength;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isJpegSofMarker(int marker) {
+        return (marker >= 0xC0 && marker <= 0xC3)
+                || (marker >= 0xC5 && marker <= 0xC7)
+                || (marker >= 0xC9 && marker <= 0xCB)
+                || (marker >= 0xCD && marker <= 0xCF);
+    }
+
+    private static int readUnsignedShortBE(byte[] data, int offset) {
+        return ((data[offset] & 0xFF) << 8) | (data[offset + 1] & 0xFF);
+    }
+
+    private static int readIntBE(byte[] data, int offset) {
+        return ((data[offset] & 0xFF) << 24)
+                | ((data[offset + 1] & 0xFF) << 16)
+                | ((data[offset + 2] & 0xFF) << 8)
+                | (data[offset + 3] & 0xFF);
     }
 
     private static boolean startsWith(byte[] data, byte[] prefix) {

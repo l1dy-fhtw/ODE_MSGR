@@ -4,28 +4,55 @@ import at.fhtw.odemsgr.model.ImageMessage;
 import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.TextMessage;
 import javafx.application.Platform;
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.TextArea;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.text.Text;
 
 import java.io.ByteArrayInputStream;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 
 public class ChatMessagePane extends ScrollPane {
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
     private static final double THUMBNAIL_MAX_SIZE = 220.0;
+    private static final String SELECTABLE_TEXT_STYLE =
+            "-fx-background-color: transparent;"
+                    + " -fx-control-inner-background: transparent;"
+                    + " -fx-background-insets: 0;"
+                    + " -fx-padding: 0;"
+                    + " -fx-border-width: 0;"
+                    + " -fx-focus-color: transparent;"
+                    + " -fx-faint-focus-color: transparent;";
 
     private final VBox messageContainer = new VBox(8);
     private final Consumer<ImageMessage> onSaveImage;
+    private final ExecutorService imageDecoder = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "ChatMessagePane-ImageDecoder");
+        t.setDaemon(true);
+        return t;
+    });
+    private final Map<ImageMessage, Image> thumbnailCache = new WeakHashMap<>();
+    private final List<ChangeListener<Number>> widthListeners = new ArrayList<>();
+    private long renderGeneration = 0;
 
     public ChatMessagePane(Consumer<ImageMessage> onSaveImage) {
         this.onSaveImage = onSaveImage;
@@ -39,10 +66,14 @@ public class ChatMessagePane extends ScrollPane {
     }
 
     public void clear() {
+        renderGeneration++;
+        detachWidthListeners();
         messageContainer.getChildren().clear();
     }
 
     public void setMessages(List<Message> messages) {
+        renderGeneration++;
+        detachWidthListeners();
         messageContainer.getChildren().clear();
         if (messages != null) {
             for (Message msg : messages) {
@@ -62,21 +93,46 @@ public class ChatMessagePane extends ScrollPane {
         scrollToBottom();
     }
 
+    public void shutdown() {
+        imageDecoder.shutdownNow();
+    }
+
     private Node createMessageNode(Message msg) {
         if (msg instanceof TextMessage textMsg) {
-            Label label = new Label("[" + formatTime(textMsg.getTimestamp()) + "] "
+            return createSelectableText("[" + formatTime(textMsg.getTimestamp()) + "] "
                     + textMsg.getSender() + ": " + textMsg.getText());
-            label.setWrapText(true);
-            label.setMaxWidth(Double.MAX_VALUE);
-            return label;
         }
         if (msg instanceof ImageMessage imageMsg) {
             return createImageCard(imageMsg);
         }
-        Label fallback = new Label(msg.formatForLog());
-        fallback.setWrapText(true);
-        fallback.setMaxWidth(Double.MAX_VALUE);
-        return fallback;
+        return createSelectableText(msg.formatForLog());
+    }
+
+    private TextArea createSelectableText(String content) {
+        TextArea area = new TextArea(content);
+        area.setEditable(false);
+        area.setWrapText(true);
+        area.setPrefRowCount(1);
+        area.setFocusTraversable(false);
+        area.setMaxWidth(Double.MAX_VALUE);
+        area.setStyle(SELECTABLE_TEXT_STYLE);
+
+        Text measure = new Text(content);
+        measure.fontProperty().bind(area.fontProperty());
+        Runnable updateHeight = () -> {
+            double wrapWidth = Math.max(100.0, messageContainer.getWidth() - 32.0);
+            measure.setWrappingWidth(wrapWidth);
+            double height = Math.ceil(measure.getLayoutBounds().getHeight()) + 12.0;
+            area.setMinHeight(height);
+            area.setPrefHeight(height);
+            area.setMaxHeight(height);
+        };
+        ChangeListener<Number> listener = (obs, oldVal, newVal) -> updateHeight.run();
+        widthListeners.add(listener);
+        messageContainer.widthProperty().addListener(listener);
+        updateHeight.run();
+        Platform.runLater(updateHeight);
+        return area;
     }
 
     private Node createImageCard(ImageMessage msg) {
@@ -90,20 +146,50 @@ public class ChatMessagePane extends ScrollPane {
         header.setWrapText(true);
         header.setStyle("-fx-font-weight: bold;");
 
-        Image image = new Image(
-                new ByteArrayInputStream(msg.getImageBytes()),
-                THUMBNAIL_MAX_SIZE,
-                THUMBNAIL_MAX_SIZE,
-                true,
-                true
-        );
         Node preview;
-        if (!image.isError() && image.getWidth() > 0) {
-            ImageView imageView = new ImageView(image);
+        Image cached = thumbnailCache.get(msg);
+        if (cached != null) {
+            ImageView imageView = new ImageView(cached);
             imageView.setPreserveRatio(true);
             preview = imageView;
         } else {
-            preview = new Label("[Image preview unavailable]");
+            StackPane previewSlot = new StackPane(new Label("Loading preview..."));
+            previewSlot.setAlignment(Pos.CENTER_LEFT);
+            previewSlot.setMinHeight(32);
+
+            long expectedGen = renderGeneration;
+            byte[] rawBytes = msg.getImageBytes();
+            if (!imageDecoder.isShutdown()) {
+                try {
+                    imageDecoder.execute(() -> {
+                        Image decoded = new Image(
+                                new ByteArrayInputStream(rawBytes),
+                                THUMBNAIL_MAX_SIZE,
+                                THUMBNAIL_MAX_SIZE,
+                                true,
+                                true
+                        );
+                        Platform.runLater(() -> {
+                            if (!decoded.isError() && decoded.getWidth() > 0) {
+                                thumbnailCache.put(msg, decoded);
+                                if (expectedGen == renderGeneration) {
+                                    ImageView imageView = new ImageView(decoded);
+                                    imageView.setPreserveRatio(true);
+                                    previewSlot.getChildren().setAll(imageView);
+                                    scrollToBottom();
+                                }
+                            } else if (expectedGen == renderGeneration) {
+                                previewSlot.getChildren().setAll(new Label("[Image preview unavailable]"));
+                            }
+                        });
+                    });
+                } catch (RejectedExecutionException e) {
+                    previewSlot.getChildren().setAll(new Label("[Image preview unavailable]"));
+                }
+            } else {
+                previewSlot.getChildren().setAll(new Label("[Image preview unavailable]"));
+            }
+            preview = previewSlot;
         }
 
         Button saveButton = new Button("Save Image...");
@@ -117,8 +203,19 @@ public class ChatMessagePane extends ScrollPane {
         return card;
     }
 
+    private void detachWidthListeners() {
+        for (ChangeListener<Number> listener : widthListeners) {
+            messageContainer.widthProperty().removeListener(listener);
+        }
+        widthListeners.clear();
+    }
+
     private void scrollToBottom() {
-        Platform.runLater(() -> setVvalue(1.0));
+        Platform.runLater(() -> {
+            applyCss();
+            layout();
+            setVvalue(1.0);
+        });
     }
 
     private String formatTime(long timestamp) {
