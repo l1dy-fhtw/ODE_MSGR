@@ -42,6 +42,11 @@ public class LoginView extends VBox {
         loginButton.setDisable(false);
     }
 
+    public void showConnecting() {
+        statusLabel.setText("Connecting...");
+        loginButton.setDisable(true);
+    }
+
     private void handleLogin() {
         String username = usernameField.getText().trim();
         String password = passwordField.getText();
@@ -49,8 +54,7 @@ public class LoginView extends VBox {
             showError("Username and password required");
             return;
         }
-        statusLabel.setText("Connecting...");
-        loginButton.setDisable(true);
+        showConnecting();
         onLogin.accept(username, password);
     }
 }
