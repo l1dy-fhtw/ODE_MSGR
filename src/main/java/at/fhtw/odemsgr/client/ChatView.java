@@ -140,14 +140,18 @@ public class ChatView extends BorderPane {
             try {
                 List<? extends Message> history = isGroup
                         ? GroupHistoryStorage.loadHistory(user, target)
-                        : FileStorage.loadHistory(user, target);
+                        : FileStorage.loadConversation(user, target);
                 Platform.runLater(() -> {
                     // A new login creates a different list, even for the same username.
                     if (conversations.get(key) != messages || history.isEmpty()) {
                         return;
                     }
-                    messages.subList(0, previousCount).removeIf(
-                            msg -> msg instanceof TextMessage && !unsavedGroupMessages.contains(msg));
+                    if (isGroup) {
+                        messages.subList(0, previousCount).removeIf(
+                                msg -> msg instanceof TextMessage && !unsavedGroupMessages.contains(msg));
+                    } else {
+                        messages.subList(0, previousCount).clear();
+                    }
                     messages.addAll(0, history);
                     if (target.equals(activePartner) && isGroup == activeIsGroup) {
                         messagePane.setMessages(messages);
@@ -183,6 +187,9 @@ public class ChatView extends BorderPane {
         String target = msg.isGroup() ? msg.getReceiver() : msg.getSender();
         String key = conversationKey(target, msg.isGroup());
         conversations.computeIfAbsent(key, k -> new ArrayList<>()).add(msg);
+        if (!msg.isGroup()) {
+            saveImageAsync(currentUser, target, msg);
+        }
         if (msg.isGroup() == activeIsGroup && target.equals(activePartner)) {
             messagePane.appendMessage(msg);
         }
@@ -252,6 +259,9 @@ public class ChatView extends BorderPane {
                         }
                         ImageMessage imgMsg = new ImageMessage(sender, target, fileName, bytes, isGroup);
                         conversations.computeIfAbsent(key, k -> new ArrayList<>()).add(imgMsg);
+                        if (!isGroup) {
+                            saveImageAsync(sender, target, imgMsg);
+                        }
                         if (target.equals(activePartner) && isGroup == activeIsGroup) {
                             messagePane.appendMessage(imgMsg);
                         }
@@ -338,6 +348,17 @@ public class ChatView extends BorderPane {
                 });
             }
         });
+    }
+
+    private void saveImageAsync(String user, String partner, ImageMessage msg) {
+        if (storageExecutor.isShutdown()) {
+            return;
+        }
+        try {
+            storageExecutor.execute(() -> FileStorage.saveImageMessage(user, partner, msg));
+        } catch (RejectedExecutionException e) {
+            System.err.println("Could not schedule image history save: " + e.getMessage());
+        }
     }
 
     private void setInputEnabled(boolean enabled) {

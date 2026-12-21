@@ -1,5 +1,7 @@
 package at.fhtw.odemsgr.client;
 
+import at.fhtw.odemsgr.model.ImageMessage;
+import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.TextMessage;
 
 import java.io.BufferedReader;
@@ -17,10 +19,13 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 public class FileStorage {
     private static final File CHAT_DIRECTORY = new File("data/chats");
+    private static final Path MEDIA_DIRECTORY = CHAT_DIRECTORY.toPath().resolve("media");
+    private static final String IMAGE_RECORD_PREFIX = "IMG|";
 
     public static synchronized void saveMessage(String myUser, String partnerUser, TextMessage msg) {
         if (!validUsers(myUser, partnerUser) || msg == null || msg.isGroup() || msg.getText() == null
@@ -45,6 +50,51 @@ public class FileStorage {
         }
     }
 
+    public static synchronized void saveImageMessage(String myUser, String partnerUser, ImageMessage msg) {
+        if (!validUsers(myUser, partnerUser) || msg == null || msg.isGroup()
+                || msg.getTimestamp() < 0 || !belongsToChat(myUser, partnerUser, msg)) {
+            System.err.println("Cannot save image message: invalid chat or message.");
+            return;
+        }
+
+        byte[] bytes = msg.getImageBytes();
+        String validationError = ImageMessage.validatePayload(msg.getFileName(), bytes);
+        if (validationError != null) {
+            System.err.println("Cannot save image message: " + validationError);
+            return;
+        }
+
+        String mediaFileName = UUID.randomUUID() + extractExtension(msg.getFileName());
+        Path mediaFile = MEDIA_DIRECTORY.resolve(mediaFileName);
+        try {
+            Files.createDirectories(MEDIA_DIRECTORY);
+            Files.write(mediaFile, bytes);
+        } catch (IOException e) {
+            System.err.println("Could not write image file: " + e.getMessage());
+            deleteQuietly(mediaFile);
+            return;
+        }
+
+        File file = historyFile(myUser, partnerUser);
+        String line = IMAGE_RECORD_PREFIX + msg.getTimestamp() + "|"
+                + escape(msg.getSender()) + "|"
+                + escape(msg.getReceiver()) + "|"
+                + escape(msg.getFileName()) + "|"
+                + escape(mediaFileName) + "|";
+
+        try (FileChannel channel = openLockChannel(file);
+             FileLock lock = channel.lock();
+             BufferedWriter writer = new BufferedWriter(new FileWriter(file, StandardCharsets.UTF_8, true))) {
+            if (file.length() > 0) {
+                writer.newLine();
+            }
+            writer.write(line);
+        } catch (IOException e) {
+            System.err.println("Could not save image chat record: " + e.getMessage());
+            deleteQuietly(mediaFile);
+        }
+    }
+
     public static synchronized List<TextMessage> loadHistory(String myUser, String partnerUser) {
         List<TextMessage> history = new ArrayList<>();
         if (!validUsers(myUser, partnerUser)) {
@@ -63,6 +113,9 @@ public class FileStorage {
             int lineNumber = 0;
             while ((line = reader.readLine()) != null) {
                 lineNumber++;
+                if (line.startsWith(IMAGE_RECORD_PREFIX)) {
+                    continue;
+                }
                 try {
                     TextMessage message = parseMessage(line);
                     if (belongsToChat(myUser, partnerUser, message)) {
@@ -80,11 +133,48 @@ public class FileStorage {
         return history;
     }
 
+    public static synchronized List<Message> loadConversation(String myUser, String partnerUser) {
+        List<Message> history = new ArrayList<>();
+        if (!validUsers(myUser, partnerUser)) {
+            return history;
+        }
+
+        File file = historyFile(myUser, partnerUser);
+        if (!file.exists()) {
+            return history;
+        }
+
+        try (FileChannel channel = openLockChannel(file);
+             FileLock lock = channel.lock();
+             BufferedReader reader = new BufferedReader(new FileReader(file, StandardCharsets.UTF_8))) {
+            String line;
+            int lineNumber = 0;
+            while ((line = reader.readLine()) != null) {
+                lineNumber++;
+                try {
+                    Message message = line.startsWith(IMAGE_RECORD_PREFIX)
+                            ? parseImageMessage(line)
+                            : parseMessage(line);
+                    if (belongsToChat(myUser, partnerUser, message)) {
+                        history.add(message);
+                    }
+                } catch (IllegalArgumentException | IOException e) {
+                    System.err.println("Skipping invalid chat record on line " + lineNumber + ": " + e.getMessage());
+                }
+            }
+        } catch (IOException e) {
+            System.err.println("Could not read chat history: " + e.getMessage());
+        }
+
+        history.sort(Comparator.comparingLong(Message::getTimestamp));
+        return history;
+    }
+
     private static boolean validUsers(String myUser, String partnerUser) {
         return myUser != null && !myUser.isBlank() && partnerUser != null && !partnerUser.isBlank();
     }
 
-    private static boolean belongsToChat(String myUser, String partnerUser, TextMessage msg) {
+    private static boolean belongsToChat(String myUser, String partnerUser, Message msg) {
         return (myUser.equals(msg.getSender()) && partnerUser.equals(msg.getReceiver()))
                 || (partnerUser.equals(msg.getSender()) && myUser.equals(msg.getReceiver()));
     }
@@ -115,6 +205,54 @@ public class FileStorage {
             throw new IllegalArgumentException("Invalid timestamp");
         }
         return new TextMessage(unescape(fields[1]), unescape(fields[2]), unescape(fields[3]), timestamp);
+    }
+
+    private static ImageMessage parseImageMessage(String line) throws IOException {
+        String[] fields = line.split("\\|", -1);
+        if (fields.length != 7 || !fields[6].isEmpty()) {
+            throw new IllegalArgumentException("Incomplete image chat record");
+        }
+        long timestamp = Long.parseLong(fields[1]);
+        if (timestamp < 0) {
+            throw new IllegalArgumentException("Invalid timestamp");
+        }
+        String sender = unescape(fields[2]);
+        String receiver = unescape(fields[3]);
+        String originalName = unescape(fields[4]);
+        String mediaName = ImageMessage.sanitizeFileName(unescape(fields[5]));
+        if (mediaName.isBlank()) {
+            throw new IllegalArgumentException("Missing media file name");
+        }
+
+        Path mediaDir = MEDIA_DIRECTORY.normalize();
+        Path mediaPath = mediaDir.resolve(mediaName).normalize();
+        if (!mediaPath.startsWith(mediaDir) || !Files.isRegularFile(mediaPath)) {
+            throw new IOException("Media file missing or invalid: " + mediaName);
+        }
+        long size = Files.size(mediaPath);
+        if (size <= 0 || size > ImageMessage.MAX_IMAGE_BYTES) {
+            throw new IllegalArgumentException("Invalid media file size: " + size);
+        }
+        byte[] bytes = Files.readAllBytes(mediaPath);
+        String error = ImageMessage.validatePayload(originalName, bytes);
+        if (error != null) {
+            throw new IllegalArgumentException(error);
+        }
+        return new ImageMessage(sender, receiver, originalName, bytes, false, timestamp);
+    }
+
+    private static String extractExtension(String fileName) {
+        String clean = ImageMessage.sanitizeFileName(fileName).toLowerCase(Locale.ROOT);
+        int dot = clean.lastIndexOf('.');
+        return dot >= 0 ? clean.substring(dot) : "";
+    }
+
+    private static void deleteQuietly(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException e) {
+            System.err.println("Could not delete orphaned media file: " + e.getMessage());
+        }
     }
 
     private static String escape(String value) {
