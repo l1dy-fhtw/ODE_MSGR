@@ -7,10 +7,10 @@ import java.util.Set;
 import java.util.function.Function;
 
 public class MediaService {
-    private static volatile Function<String, List<String>> groupMembersResolver = group -> List.of();
+    private static volatile Function<String, List<String>> groupMembersResolver = GroupService::getMembers;
 
     public static void setGroupMembersResolver(Function<String, List<String>> resolver) {
-        groupMembersResolver = resolver != null ? resolver : group -> List.of();
+        groupMembersResolver = resolver != null ? resolver : GroupService::getMembers;
     }
 
     public static void handleImage(ImageMessage msg) {
