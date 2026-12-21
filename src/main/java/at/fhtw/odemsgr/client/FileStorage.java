@@ -23,7 +23,7 @@ public class FileStorage {
     private static final File CHAT_DIRECTORY = new File("data/chats");
 
     public static synchronized void saveMessage(String myUser, String partnerUser, TextMessage msg) {
-        if (!validUsers(myUser, partnerUser) || msg == null || msg.getText() == null
+        if (!validUsers(myUser, partnerUser) || msg == null || msg.isGroup() || msg.getText() == null
                 || msg.getTimestamp() < 0 || !belongsToChat(myUser, partnerUser, msg)) {
             System.err.println("Cannot save message: invalid chat or message.");
             return;

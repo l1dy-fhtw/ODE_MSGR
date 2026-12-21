@@ -66,34 +66,43 @@ public class GroupHistoryStorageTest {
 
     private static void writeHistory() throws IOException {
         check(GroupHistoryStorage.loadHistory("Alice", "Team").isEmpty(), "Missing history");
-        GroupHistoryStorage.saveMessage("Alice", "Team", new TextMessage("Bob", "Team", TEXT, 200));
+        GroupHistoryStorage.saveMessage("Alice", "Team", new TextMessage("Bob", "Team", TEXT, true, 200));
 
         try (var files = Files.list(Path.of("data", "chats", "groups"))) {
             Path history = files.filter(path -> path.toString().endsWith(".txt")).findFirst().orElseThrow();
+            // The original group file format had no explicit group flag.
+            Files.writeString(history, "\n300|Cara|Team|old record|", StandardOpenOption.APPEND);
             Files.writeString(history, "\nbad\nx|Bob|Team|text|\n-1|Bob|Team|text|"
                     + "\n15|Bob|Other|foreign|\n20||Team|empty sender|\n30|Bob|Team|truncated",
                     StandardOpenOption.APPEND);
             Files.writeString(history, "\n45|Bob|Team|broken", StandardOpenOption.APPEND);
             Files.write(history, new byte[]{(byte) 0xff, '|'}, StandardOpenOption.APPEND);
         }
-        GroupHistoryStorage.saveMessage("Alice", "Team", new TextMessage("Alice", "Team", "first", 100));
-        GroupHistoryStorage.saveMessage("Bob", "Team", new TextMessage("Alice", "Team", "other user", 110));
-        GroupHistoryStorage.saveMessage("Alice", "Other", new TextMessage("Cara", "Other", "other group", 120));
+        GroupHistoryStorage.saveMessage("Alice", "Team", new TextMessage("Alice", "Team", "first", true, 100));
+        GroupHistoryStorage.saveMessage("Bob", "Team", new TextMessage("Alice", "Team", "other user", true, 110));
+        GroupHistoryStorage.saveMessage("Alice", "Other", new TextMessage("Cara", "Other", "other group", true, 120));
         FileStorage.saveMessage("Alice", "Team", new TextMessage("Alice", "Team", "private", 130));
 
-        GroupHistoryStorage.saveMessage("A|B", "C", new TextMessage("D|%ö", "C", TEXT, 140));
-        boolean rejected = false;
+        GroupHistoryStorage.saveMessage("A|B", "C", new TextMessage("D|%ö", "C", TEXT, true, 140));
+        expectRejected(new TextMessage("Bob", "Other", "wrong", true, 150));
+        expectRejected(new TextMessage("Alice", "Team", "direct", 160));
+        FileStorage.saveMessage("Alice", "Team", new TextMessage("Alice", "Team", "group", true, 170));
+    }
+
+    private static void expectRejected(TextMessage message) throws IOException {
         try {
-            GroupHistoryStorage.saveMessage("Alice", "Team", new TextMessage("Bob", "Other", "wrong", 150));
+            GroupHistoryStorage.saveMessage("Alice", "Team", message);
         } catch (IllegalArgumentException expected) {
-            rejected = true;
+            return;
         }
-        check(rejected, "Wrong receiver accepted");
+        throw new AssertionError("Invalid group message accepted");
     }
 
     private static void verifyHistory() throws IOException {
         List<TextMessage> team = GroupHistoryStorage.loadHistory("Alice", "Team");
-        check(team.size() == 2, "Damaged or foreign records included");
+        check(team.size() == 3, "Damaged or foreign records included");
+        check(team.stream().allMatch(TextMessage::isGroup), "Lost group flag on reload");
+        verifyMessage(team.get(2), "Cara", "Team", "old record", 300);
         verifyMessage(team.get(0), "Alice", "Team", "first", 100);
         verifyMessage(team.get(1), "Bob", "Team", TEXT, 200);
         verifyMessage(GroupHistoryStorage.loadHistory("Bob", "Team").getFirst(),
@@ -103,7 +112,7 @@ public class GroupHistoryStorageTest {
         verifyMessage(GroupHistoryStorage.loadHistory("A|B", "C").getFirst(), "D|%ö", "C", TEXT, 140);
         check(GroupHistoryStorage.loadHistory("A", "B|C").isEmpty(), "Ambiguous key");
         List<TextMessage> direct = FileStorage.loadHistory("Alice", "Team");
-        check(direct.size() == 1, "Group messages in direct chat");
+        check(direct.size() == 1 && !direct.getFirst().isGroup(), "Group messages in direct chat");
         verifyMessage(direct.getFirst(), "Alice", "Team", "private", 130);
     }
 
@@ -119,7 +128,7 @@ public class GroupHistoryStorageTest {
                 int index = i;
                 writes.add(pool.submit(() -> {
                     GroupHistoryStorage.saveMessage("Alice", "Parallel",
-                            new TextMessage(sender, "Parallel", sender + index, index));
+                            new TextMessage(sender, "Parallel", sender + index, true, index));
                     if (index % 10 == 0) {
                         verifyOrder(GroupHistoryStorage.loadHistory("Alice", "Parallel"));
                     }
