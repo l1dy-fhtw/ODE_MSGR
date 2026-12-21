@@ -6,10 +6,13 @@ import at.fhtw.odemsgr.model.SystemMessage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 
 public class GroupService {
     private static final Path GROUPS_FILE = Path.of("data", "groups.txt");
+    private static final Path TEMP_FILE = Path.of("data", "groups.txt.tmp");
+    private static boolean fileDamaged;
     private static final Map<String, Group> groups = load();
 
     private record Group(String admin, Set<String> members) {}
@@ -49,16 +52,13 @@ public class GroupService {
     }
 
     private static String create(String name, String user) {
-        if (name == null || name.isBlank() || name.contains(";")) {
+        if (name == null || name.isBlank() || name.contains(";") || name.contains("\n") || name.contains("\r")) {
             return "Invalid group name";
         }
         if (groups.containsKey(name)) {
             return "Group name already taken";
         }
-        groups.put(name, new Group(user, new TreeSet<>(Set.of(user))));
-        save();
-        sendUpdate(name, null);
-        return null;
+        return store(name, new Group(user, new TreeSet<>(Set.of(user))), null);
     }
 
     private static String add(String name, String user, String member) {
@@ -69,12 +69,11 @@ public class GroupService {
         if (member == null || ServerMain.getClient(member) == null) {
             return "User is not online";
         }
-        if (!groups.get(name).members().add(member)) {
+        Set<String> members = new TreeSet<>(groups.get(name).members());
+        if (!members.add(member)) {
             return member + " is already a member";
         }
-        save();
-        sendUpdate(name, null);
-        return null;
+        return store(name, new Group(user, members), null);
     }
 
     private static String remove(String name, String user, String member) {
@@ -85,11 +84,27 @@ public class GroupService {
         if (user.equals(member)) {
             return "The admin cannot be removed";
         }
-        if (member == null || !groups.get(name).members().remove(member)) {
+        Set<String> members = new TreeSet<>(groups.get(name).members());
+        if (member == null || !members.remove(member)) {
             return member + " is not a member";
         }
-        save();
-        sendUpdate(name, member);
+        return store(name, new Group(user, members), member);
+    }
+
+    private static String store(String name, Group changed, String removedMember) {
+        Group previous = groups.put(name, changed);
+        try {
+            save();
+        } catch (IOException e) {
+            System.err.println("Could not save groups file: " + e.getMessage());
+            if (previous == null) {
+                groups.remove(name);
+            } else {
+                groups.put(name, previous);
+            }
+            return "Group change could not be saved";
+        }
+        sendUpdate(name, removedMember);
         return null;
     }
 
@@ -127,25 +142,29 @@ public class GroupService {
         try {
             for (String line : Files.readAllLines(GROUPS_FILE)) {
                 String[] parts = line.split(";");
-                if (parts.length >= 3) {
-                    Set<String> members = new TreeSet<>(Arrays.asList(parts).subList(2, parts.length));
-                    loaded.put(parts[0], new Group(parts[1], members));
+                if (parts.length < 3) {
+                    System.err.println("Damaged line in groups file: " + line);
+                    fileDamaged = true;
+                    continue;
                 }
+                Set<String> members = new TreeSet<>(Arrays.asList(parts).subList(2, parts.length));
+                loaded.put(parts[0], new Group(parts[1], members));
             }
         } catch (IOException e) {
             System.err.println("Could not read groups file: " + e.getMessage());
+            fileDamaged = true;
         }
         return loaded;
     }
 
-    private static void save() {
+    private static void save() throws IOException {
+        if (fileDamaged) {
+            throw new IOException("groups file is damaged, repair it and restart the server");
+        }
         List<String> lines = new ArrayList<>();
         groups.forEach((name, group) -> lines.add(name + ";" + group.admin() + ";" + String.join(";", group.members())));
-        try {
-            Files.createDirectories(GROUPS_FILE.getParent());
-            Files.write(GROUPS_FILE, lines);
-        } catch (IOException e) {
-            System.err.println("Could not save groups file: " + e.getMessage());
-        }
+        Files.createDirectories(GROUPS_FILE.getParent());
+        Files.write(TEMP_FILE, lines);
+        Files.move(TEMP_FILE, GROUPS_FILE, StandardCopyOption.REPLACE_EXISTING);
     }
 }

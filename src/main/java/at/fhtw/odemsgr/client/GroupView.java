@@ -56,6 +56,7 @@ public class GroupView extends VBox {
         currentUser = username;
         groups.clear();
         groupList.getItems().clear();
+        setDisable(false);
         showMembers();
     }
 
