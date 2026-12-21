@@ -33,6 +33,11 @@ public class ClientHandler implements Runnable {
                             ChatService.handleText((TextMessage) msg);
                         }
                     }
+                    case IMAGE -> {
+                        if (username != null && username.equals(msg.getSender())) {
+                            MediaService.handleImage((ImageMessage) msg);
+                        }
+                    }
                     case GROUP_CREATE, GROUP_ADD, GROUP_REMOVE -> GroupService.handle((GroupMessage) msg, this);
                 }
             }
