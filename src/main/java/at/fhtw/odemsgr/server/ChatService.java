@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.function.Function;
 
 public class ChatService {
-    // Until F4 supplies GroupService::getMembers, no group has authorized recipients.
+    // Reject group texts until ServerMain registers the membership lookup.
     private static volatile Function<String, List<String>> groupMembersResolver = group -> List.of();
 
     public static void setGroupMembersResolver(Function<String, List<String>> resolver) {

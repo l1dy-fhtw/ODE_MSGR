@@ -52,6 +52,18 @@ public class GroupView extends VBox {
         showMembers();
     }
 
+    public void onGroupSelected(Consumer<String> openGroup) {
+        groupList.getSelectionModel().selectedItemProperty().addListener((obs, previous, selected) -> {
+            if (selected != null) {
+                openGroup.accept(selected);
+            }
+        });
+    }
+
+    public void clearSelection() {
+        groupList.getSelectionModel().clearSelection();
+    }
+
     public void setCurrentUser(String username) {
         currentUser = username;
         groups.clear();
@@ -71,6 +83,8 @@ public class GroupView extends VBox {
             groups.remove(update.getGroup());
         }
         String selected = groupList.getSelectionModel().getSelectedItem();
+        // Replacing the list can select a different group at the old index.
+        clearSelection();
         groupList.getItems().setAll(groups.keySet());
         if (selected != null && groups.containsKey(selected)) {
             groupList.getSelectionModel().select(selected);

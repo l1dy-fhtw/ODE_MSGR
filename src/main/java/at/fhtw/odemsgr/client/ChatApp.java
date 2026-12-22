@@ -35,8 +35,14 @@ public class ChatApp extends Application {
         contactList.setPrefWidth(180);
         contactList.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, selected) -> {
             if (selected != null) {
+                groupView.clearSelection();
                 chatView.openConversation(selected);
             }
+        });
+
+        groupView.onGroupSelected(group -> {
+            contactList.getSelectionModel().clearSelection();
+            chatView.openConversation(group, true);
         });
 
         chatRoot = new BorderPane(chatView, null, groupView, null, contactList);
@@ -95,6 +101,7 @@ public class ChatApp extends Application {
                         .filter(u -> u != null && !u.equals(currentUser))
                         .toList();
                 String prev = contactList.getSelectionModel().getSelectedItem();
+                contactList.getSelectionModel().clearSelection();
                 contactList.getItems().setAll(filtered);
                 groupView.setContacts(filtered);
                 if (prev != null && filtered.contains(prev)) {
@@ -102,7 +109,13 @@ public class ChatApp extends Application {
                 }
             }
             case TEXT -> chatView.appendIncomingMessage((TextMessage) msg);
-            case GROUP_UPDATE -> groupView.applyUpdate((GroupMessage) msg);
+            case GROUP_UPDATE -> {
+                GroupMessage update = (GroupMessage) msg;
+                groupView.applyUpdate(update);
+                if (!update.getMembers().contains(currentUser)) {
+                    chatView.closeGroup(update.getGroup());
+                }
+            }
             case ERROR -> new Alert(Alert.AlertType.ERROR, ((SystemMessage) msg).getInfo()).show();
         }
     }
