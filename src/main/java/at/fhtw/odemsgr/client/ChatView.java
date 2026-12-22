@@ -34,7 +34,7 @@ import java.util.function.Consumer;
 
 public class ChatView extends BorderPane {
     private final Consumer<Message> onSendMessage;
-    private final Label headerLabel = new Label("Select a contact to start chatting");
+    private final Label headerLabel = new Label("Select a contact or group to start chatting");
     private final ChatMessagePane messagePane = new ChatMessagePane(this::handleSaveImage);
     private final TextField messageInput = new TextField();
     private final Button sendImageButton = new Button("Send Image");
@@ -85,7 +85,7 @@ public class ChatView extends BorderPane {
         unsavedGroupMessages.clear();
         messageInput.clear();
         messagePane.clear();
-        headerLabel.setText("Logged in as " + username + " — select a contact");
+        headerLabel.setText(activeHeaderTitle());
         setInputEnabled(false);
     }
 
@@ -408,9 +408,9 @@ public class ChatView extends BorderPane {
             return (activeIsGroup ? "Group: " : "Chat with ") + activePartner;
         }
         if (currentUser != null) {
-            return "Logged in as " + currentUser + " — select a contact";
+            return "Logged in as " + currentUser + " — select a contact or group";
         }
-        return "Select a contact to start chatting";
+        return "Select a contact or group to start chatting";
     }
     private void setInputEnabled(boolean enabled) {
         messageInput.setDisable(!enabled);
