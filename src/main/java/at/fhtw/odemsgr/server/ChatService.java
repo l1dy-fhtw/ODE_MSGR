@@ -45,6 +45,8 @@ public class ChatService {
             return;
         }
 
+        System.out.println("[CHAT] " + msg.formatForLog());
+
         // The sender already displays its own message locally.
         for (String member : new LinkedHashSet<>(members)) {
             if (isBlank(member) || member.equals(msg.getSender())) {
