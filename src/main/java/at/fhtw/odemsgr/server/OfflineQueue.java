@@ -9,9 +9,11 @@ import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,12 +50,33 @@ public final class OfflineQueue {
         synchronized (lockFor(recipient)) {
             Files.createDirectories(DIRECTORY);
             String line = encode(message);
+            boolean separate = needsLineBreak(file);
             try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+                if (separate) {
+                    writer.newLine();
+                }
                 writer.write(line);
                 writer.newLine();
             }
         }
+    }
+
+    // A previous write may have stopped before its final newline.
+    private static boolean needsLineBreak(Path file) throws IOException {
+        if (Files.notExists(file) || Files.size(file) == 0) {
+            return false;
+        }
+        try (RandomAccessFile input = new RandomAccessFile(file.toFile(), "r")) {
+            input.seek(input.length() - 1);
+            int last = input.read();
+            return last != '\n' && last != '\r';
+        }
+    }
+
+    // Invalid UTF-8 becomes a replacement character, which fails Base64 decoding on that line only.
+    private static BufferedReader openReader(Path file) throws IOException {
+        return new BufferedReader(new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8));
     }
 
     /**
@@ -69,13 +92,24 @@ public final class OfflineQueue {
                 return 0;
             }
             int delivered = 0;
+            int processedLines = 0;
             boolean complete = false;
-            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            try (BufferedReader reader = openReader(file)) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    if (!deliver.test(decode(line))) {
+                    Message message;
+                    try {
+                        message = decode(line);
+                    } catch (IOException e) {
+                        processedLines++;
+                        System.err.println("Skipping damaged offline record in " + file.getFileName()
+                                + " at line " + processedLines + " (" + e.getClass().getSimpleName() + ")");
+                        continue;
+                    }
+                    if (!deliver.test(message)) {
                         return delivered;
                     }
+                    processedLines++;
                     delivered++;
                 }
                 complete = true;
@@ -83,17 +117,17 @@ public final class OfflineQueue {
             } finally {
                 if (complete) {
                     Files.delete(file);
-                } else if (delivered > 0) {
-                    removeDelivered(file, delivered);
+                } else if (processedLines > 0) {
+                    removeProcessedLines(file, processedLines);
                 }
             }
         }
     }
 
-    private static void removeDelivered(Path file, int count) throws IOException {
+    private static void removeProcessedLines(Path file, int count) throws IOException {
         Path temp = Files.createTempFile(DIRECTORY, "pending-", ".tmp");
         try {
-            try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+            try (BufferedReader reader = openReader(file);
                  BufferedWriter writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
                 for (int i = 0; i < count; i++) {
                     reader.readLine();
