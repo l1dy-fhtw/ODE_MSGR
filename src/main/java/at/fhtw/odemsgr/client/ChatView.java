@@ -42,7 +42,7 @@ public class ChatView extends BorderPane {
 
     private final Map<String, List<Message>> conversations = new HashMap<>();
     private final Set<String> loadedConversations = new HashSet<>();
-    private final Set<Message> unsavedGroupMessages = new HashSet<>();
+    private final Set<Message> unsavedMessages = new HashSet<>();
     // Finish queued writes after shutdown without blocking the JavaFX thread.
     private final ExecutorService storageExecutor = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().name("ChatView-Storage").daemon(false).factory());
@@ -82,7 +82,7 @@ public class ChatView extends BorderPane {
         this.disconnected = false;
         conversations.clear();
         loadedConversations.clear();
-        unsavedGroupMessages.clear();
+        unsavedMessages.clear();
         messageInput.clear();
         messagePane.clear();
         headerLabel.setText(activeHeaderTitle());
@@ -153,11 +153,7 @@ public class ChatView extends BorderPane {
                     if (conversations.get(key) != messages || history.isEmpty()) {
                         return;
                     }
-                    if (isGroup) {
-                        messages.subList(0, previousCount).removeIf(msg -> !unsavedGroupMessages.contains(msg));
-                    } else {
-                        messages.subList(0, previousCount).clear();
-                    }
+                    messages.subList(0, previousCount).removeIf(msg -> !unsavedMessages.contains(msg));
                     messages.addAll(0, history);
                     if (target.equals(activePartner) && isGroup == activeIsGroup) {
                         messagePane.setMessages(messages);
@@ -341,18 +337,24 @@ public class ChatView extends BorderPane {
     private void saveMessageAsync(String user, String target, TextMessage msg, List<Message> messages) {
         storageExecutor.execute(() -> {
             if (!msg.isGroup()) {
-                FileStorage.saveMessage(user, target, msg);
+                if (!FileStorage.trySaveMessage(user, target, msg)) {
+                    markUnsaved(conversationKey(target, false), messages, msg);
+                }
                 return;
             }
             try {
                 GroupHistoryStorage.saveMessage(user, target, msg);
             } catch (IOException e) {
                 System.err.println("Could not save group message: " + e.getMessage());
-                Platform.runLater(() -> {
-                    if (conversations.get(conversationKey(target, true)) == messages) {
-                        unsavedGroupMessages.add(msg);
-                    }
-                });
+                markUnsaved(conversationKey(target, true), messages, msg);
+            }
+        });
+    }
+
+    private void markUnsaved(String key, List<Message> messages, Message msg) {
+        Platform.runLater(() -> {
+            if (conversations.get(key) == messages) {
+                unsavedMessages.add(msg);
             }
         });
     }
@@ -364,18 +366,16 @@ public class ChatView extends BorderPane {
         try {
             storageExecutor.execute(() -> {
                 if (!msg.isGroup()) {
-                    FileStorage.saveImageMessage(user, target, msg);
+                    if (!FileStorage.saveImageMessage(user, target, msg)) {
+                        markUnsaved(conversationKey(target, false), messages, msg);
+                    }
                     return;
                 }
                 try {
                     GroupHistoryStorage.saveImageMessage(user, target, msg);
                 } catch (IOException | IllegalArgumentException e) {
                     System.err.println("Could not save group image: " + e.getMessage());
-                    Platform.runLater(() -> {
-                        if (conversations.get(conversationKey(target, true)) == messages) {
-                            unsavedGroupMessages.add(msg);
-                        }
-                    });
+                    markUnsaved(conversationKey(target, true), messages, msg);
                 }
             });
         } catch (RejectedExecutionException e) {

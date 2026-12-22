@@ -27,11 +27,15 @@ public class FileStorage {
     private static final Path MEDIA_DIRECTORY = CHAT_DIRECTORY.toPath().resolve("media");
     private static final String IMAGE_RECORD_PREFIX = "IMG|";
 
-    public static synchronized void saveMessage(String myUser, String partnerUser, TextMessage msg) {
+    public static void saveMessage(String myUser, String partnerUser, TextMessage msg) {
+        trySaveMessage(myUser, partnerUser, msg);
+    }
+
+    static synchronized boolean trySaveMessage(String myUser, String partnerUser, TextMessage msg) {
         if (!validUsers(myUser, partnerUser) || msg == null || msg.isGroup() || msg.getText() == null
                 || msg.getTimestamp() < 0 || !belongsToChat(myUser, partnerUser, msg)) {
             System.err.println("Cannot save message: invalid chat or message.");
-            return;
+            return false;
         }
 
         File file = historyFile(myUser, partnerUser);
@@ -45,23 +49,25 @@ public class FileStorage {
                 writer.newLine();
             }
             writer.write(line);
+            return true;
         } catch (IOException e) {
             System.err.println("Could not save chat message: " + e.getMessage());
+            return false;
         }
     }
 
-    public static synchronized void saveImageMessage(String myUser, String partnerUser, ImageMessage msg) {
+    public static synchronized boolean saveImageMessage(String myUser, String partnerUser, ImageMessage msg) {
         if (!validUsers(myUser, partnerUser) || msg == null || msg.isGroup()
                 || msg.getTimestamp() < 0 || !belongsToChat(myUser, partnerUser, msg)) {
             System.err.println("Cannot save image message: invalid chat or message.");
-            return;
+            return false;
         }
 
         byte[] bytes = msg.getImageBytes();
         String validationError = ImageMessage.validatePayload(msg.getFileName(), bytes);
         if (validationError != null) {
             System.err.println("Cannot save image message: " + validationError);
-            return;
+            return false;
         }
 
         String mediaFileName = UUID.randomUUID() + extractExtension(msg.getFileName());
@@ -72,7 +78,7 @@ public class FileStorage {
         } catch (IOException e) {
             System.err.println("Could not write image file: " + e.getMessage());
             deleteQuietly(mediaFile);
-            return;
+            return false;
         }
 
         File file = historyFile(myUser, partnerUser);
@@ -89,9 +95,11 @@ public class FileStorage {
                 writer.newLine();
             }
             writer.write(line);
+            return true;
         } catch (IOException e) {
             System.err.println("Could not save image chat record: " + e.getMessage());
             deleteQuietly(mediaFile);
+            return false;
         }
     }
 
