@@ -45,6 +45,9 @@ public class GroupChatViewTest {
         }
         Platform.startup(() -> Platform.setImplicitExit(false));
         try {
+            if (!reload) {
+                checkFailedDirectSaves();
+            }
             // Hold the storage lock so the FX actions run while the worker is waiting.
             synchronized (GroupHistoryStorage.class) {
                 fx(() -> {
@@ -135,6 +138,48 @@ public class GroupChatViewTest {
             Platform.exit();
         }
         System.out.println("GROUP CHAT VIEW PASSED: " + (reload ? "reload" : "write"));
+    }
+
+    private static void checkFailedDirectSaves() throws Exception {
+        check(FileStorage.trySaveMessage("Geldon", "Eva", new TextMessage("Eva", "Geldon", "old", 1)),
+                "Could not seed direct history");
+        Path lock;
+        try (var files = Files.list(Path.of("data", "chats"))) {
+            lock = files.filter(path -> path.toString().endsWith(".txt.lock")).findFirst().orElseThrow();
+        }
+        Files.delete(lock);
+        Files.createDirectory(lock);
+        try {
+            fx(() -> {
+                view = new ChatView(msg -> {});
+                view.setCurrentUser("Geldon");
+                view.appendIncomingMessage(new TextMessage("Eva", "Geldon", "keep me", 2));
+                view.appendIncomingImage(new ImageMessage("Eva", "Geldon", "keep.png", VALID_PNG, false, 3));
+                // A successful write for a different contact runs after both failed writes.
+                view.appendIncomingMessage(new TextMessage("Marker", "Geldon", "done", 4));
+                return null;
+            });
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (FileStorage.loadHistory("Geldon", "Marker").isEmpty()) {
+                check(System.nanoTime() < end, "Storage worker did not finish");
+                Thread.sleep(20);
+            }
+        } finally {
+            Files.delete(lock);
+        }
+        check(FileStorage.loadConversation("Geldon", "Eva").size() == 1, "Expected failed saves");
+        fx(() -> {
+            view.openConversation("Eva");
+            return null;
+        });
+        expectLines(List.of("Eva: old", "Eva: keep me"));
+        fx(() -> {
+            List<String> headers = imageHeaders();
+            check(headers.size() == 1 && headers.getFirst().contains("keep.png"), "Lost unsaved DM image");
+            view.shutdown();
+            view = null;
+            return null;
+        });
     }
 
     private static void exerciseChats() {
