@@ -105,6 +105,10 @@ public class ChatShutdownTest {
     private static void runPhase(Path dir, String phase) throws Exception {
         List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        String cacheDir = System.getProperty("javafx.cachedir");
+        if (cacheDir != null && !cacheDir.isBlank()) {
+            command.add("-Djavafx.cachedir=" + Path.of(cacheDir).toAbsolutePath());
+        }
         String modules = System.getProperty("jdk.module.path");
         if (modules != null && !modules.isBlank()) {
             command.addAll(List.of("--module-path", absolutePaths(modules), "--add-modules", "javafx.controls"));
