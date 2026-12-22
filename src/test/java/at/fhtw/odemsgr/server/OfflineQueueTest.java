@@ -16,6 +16,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -39,6 +40,7 @@ public class OfflineQueueTest {
                 run(dir, "retry");
                 run(dir, "socketFailure");
                 run(dir, "socketRetry");
+                run(dir, "damage");
                 run(dir, "verify");
             } finally {
                 try (var files = Files.walk(dir)) {
@@ -59,11 +61,15 @@ public class OfflineQueueTest {
             case "retry" -> retryAfterRestart();
             case "socketFailure" -> socketDelivery(false);
             case "socketRetry" -> socketDelivery(true);
+            case "damage" -> damagedQueue();
             case "verify" -> {
                 check(drain("Bob").isEmpty(), "Delivered messages returned after restart");
                 check(drain("Eve").isEmpty(), "Socket retry left messages pending");
                 concurrentAccess();
-                damagedQueue();
+                check(drain("Dave").stream().map(TextMessage::getText).toList().equals(List.of("retry", "last")),
+                        "Damaged queue lost or duplicated messages after restart");
+                check(drain("Dave").isEmpty(), "Retry left messages behind");
+                interruptedAppend();
             }
             default -> throw new IllegalArgumentException("Unknown test phase");
         }
@@ -175,22 +181,41 @@ public class OfflineQueueTest {
     }
 
     private static void damagedQueue() throws Exception {
-        OfflineQueue.enqueue("Dave", new TextMessage("Alice", "Dave", "keep"));
-        Path file;
+        OfflineQueue.enqueue("Dave", new TextMessage("Alice", "Dave", "first"));
+        Path file = onlyQueueFile();
+        String first = Files.readString(file);
+        Files.writeString(file, "broken!\n" + first + "\n" + first.substring(0, 20) + "\n");
+        OfflineQueue.enqueue("Dave", new TextMessage("Alice", "Dave", "retry"));
+        Files.write(file, new byte[] {(byte) 0xff, '\n'}, StandardOpenOption.APPEND);
+        OfflineQueue.enqueue("Dave", new TextMessage("Alice", "Dave", "last"));
+
+        List<String> attempts = new ArrayList<>();
+        int count = OfflineQueue.drain("Dave", message -> {
+            attempts.add(((TextMessage) message).getText());
+            return attempts.size() == 1;
+        });
+        check(count == 1 && attempts.equals(List.of("first", "retry")), "Skipped records changed delivery order");
+    }
+
+    private static void interruptedAppend() throws Exception {
+        OfflineQueue.enqueue("Dave", new TextMessage("Alice", "Dave", "complete"));
+        Path file = onlyQueueFile();
+        String record = Files.readString(file).stripTrailing();
+        Files.writeString(file, record);
+        OfflineQueue.enqueue("Dave", new TextMessage("Alice", "Dave", "next"));
+        Files.writeString(file, record.substring(0, 20), StandardOpenOption.APPEND);
+        OfflineQueue.enqueue("Dave", new TextMessage("Alice", "Dave", "after crash"));
+        check(drain("Dave").stream().map(TextMessage::getText).toList()
+                .equals(List.of("complete", "next", "after crash")), "Unterminated record swallowed a message");
+        check(Files.notExists(file), "Processed queue was not removed");
+    }
+
+    private static Path onlyQueueFile() throws IOException {
         try (var files = Files.list(Path.of("data", "offline"))) {
-            file = files.findFirst().orElseThrow();
+            List<Path> queues = files.filter(path -> path.toString().endsWith(".queue")).toList();
+            check(queues.size() == 1, "Expected only Dave's queue");
+            return queues.getFirst();
         }
-        String original = Files.readString(file);
-        String damaged = "broken" + System.lineSeparator() + original;
-        Files.writeString(file, damaged);
-        try {
-            drain("Dave");
-            throw new AssertionError("Corrupt queue silently discarded");
-        } catch (IOException expected) {
-            check(Files.readString(file).equals(damaged), "Damaged queue overwritten");
-        }
-        Files.writeString(file, original);
-        check(drain("Dave").getFirst().getText().equals("keep"), "Message lost after repair");
     }
 
     private static void concurrentAccess() throws Exception {
