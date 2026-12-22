@@ -1,0 +1,173 @@
+package at.fhtw.odemsgr.server;
+
+import at.fhtw.odemsgr.model.Message;
+import at.fhtw.odemsgr.model.MessageType;
+import at.fhtw.odemsgr.model.SystemMessage;
+import at.fhtw.odemsgr.model.TextMessage;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+
+public class OfflineQueueTest {
+    private static final String TEXT = "Grüße | 100%\nzweite Zeile";
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 0) {
+            Path dir = Files.createTempDirectory("ode-offline-");
+            try {
+                run(dir, "write");
+                run(dir, "restart");
+                run(dir, "retry");
+                run(dir, "verify");
+            } finally {
+                try (var files = Files.walk(dir)) {
+                    for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                        Files.delete(file);
+                    }
+                }
+            }
+            System.out.println("ALL OFFLINE QUEUE TESTS PASSED");
+            return;
+        }
+        check(Files.isSameFile(Path.of("."), Path.of(args[0])), "Unexpected test directory");
+        switch (args[1]) {
+            case "write" -> writeMessages();
+            case "restart" -> afterRestart();
+            case "retry" -> retryAfterRestart();
+            case "verify" -> {
+                check(drain("Bob").isEmpty(), "Delivered messages returned after restart");
+                concurrentAccess();
+                damagedQueue();
+            }
+            default -> throw new IllegalArgumentException("Unknown test phase");
+        }
+    }
+
+    private static void writeMessages() throws Exception {
+        check(drain("Bob").isEmpty(), "Empty queue");
+        OfflineQueue.enqueue("Bob", new TextMessage("Alice", "Bob", TEXT, 500));
+        TextMessage group = new TextMessage("Alice", "Team", "shared", 100);
+        OfflineQueue.enqueue("Bob", group);
+        OfflineQueue.enqueue("Cara", group);
+        OfflineQueue.enqueue("Bob", new TextMessage("Alice", "Bob", "last", 100));
+        check(drain("Team").isEmpty(), "Group name used as recipient");
+        try {
+            OfflineQueue.enqueue("Server", new SystemMessage(MessageType.LOGIN, "Bob", null, true, null));
+            throw new AssertionError("Login message accepted");
+        } catch (IllegalArgumentException expected) {
+            check(drain("Server").isEmpty(), "Login message persisted");
+        }
+    }
+
+    private static void afterRestart() throws Exception {
+        List<Message> attempts = new ArrayList<>();
+        int count = OfflineQueue.drain("Bob", message -> {
+            attempts.add(message);
+            return attempts.size() == 1;
+        });
+        check(count == 1 && attempts.size() == 2, "Did not stop at first failure");
+        TextMessage first = (TextMessage) attempts.getFirst();
+        check(first.getText().equals(TEXT) && first.getTimestamp() == 500
+                && first.getSender().equals("Alice") && first.getReceiver().equals("Bob"), "FIFO or data loss");
+
+        List<TextMessage> other = drain("Cara");
+        check(other.size() == 1 && other.getFirst().getReceiver().equals("Team"), "Recipient isolation");
+        OfflineQueue.enqueue("Bob", new TextMessage("Alice", "Bob", "new", 1));
+    }
+
+    private static void retryAfterRestart() throws Exception {
+        List<TextMessage> rest = drain("Bob");
+        check(rest.stream().map(TextMessage::getText).toList().equals(List.of("shared", "last", "new")),
+                "Incorrect retry order");
+        check(rest.getFirst().getReceiver().equals("Team"), "Group target changed");
+    }
+
+    private static void damagedQueue() throws Exception {
+        OfflineQueue.enqueue("Dave", new TextMessage("Alice", "Dave", "keep"));
+        Path file;
+        try (var files = Files.list(Path.of("data", "offline"))) {
+            file = files.findFirst().orElseThrow();
+        }
+        String original = Files.readString(file);
+        String damaged = "broken" + System.lineSeparator() + original;
+        Files.writeString(file, damaged);
+        try {
+            drain("Dave");
+            throw new AssertionError("Corrupt queue silently discarded");
+        } catch (IOException expected) {
+            check(Files.readString(file).equals(damaged), "Damaged queue overwritten");
+        }
+        Files.writeString(file, original);
+        check(drain("Dave").getFirst().getText().equals("keep"), "Message lost after repair");
+    }
+
+    private static void concurrentAccess() throws Exception {
+        try (var pool = Executors.newFixedThreadPool(4)) {
+            List<Future<?>> writers = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                String sender = "Sender" + i;
+                writers.add(pool.submit(() -> {
+                    for (int n = 0; n < 25; n++) {
+                        OfflineQueue.enqueue("Bob", new TextMessage(sender, "Bob", sender + "-" + n));
+                    }
+                    return null;
+                }));
+            }
+            for (Future<?> writer : writers) {
+                writer.get();
+            }
+            var first = pool.submit(() -> drain("Bob"));
+            var second = pool.submit(() -> drain("Bob"));
+            List<TextMessage> all = first.get();
+            all.addAll(second.get());
+            check(all.size() == 100 && all.stream().map(TextMessage::getText).distinct().count() == 100,
+                    "Concurrent loss or duplicate");
+            for (int i = 0; i < 4; i++) {
+                String sender = "Sender" + i;
+                int next = 0;
+                for (TextMessage message : all) {
+                    if (message.getSender().equals(sender)) {
+                        check(message.getText().equals(sender + "-" + next++), "Sender order changed");
+                    }
+                }
+                check(next == 25, "Incomplete sender history");
+            }
+        }
+    }
+
+    private static List<TextMessage> drain(String recipient) throws Exception {
+        List<TextMessage> messages = new ArrayList<>();
+        OfflineQueue.drain(recipient, message -> messages.add((TextMessage) message));
+        return messages;
+    }
+
+    private static void run(Path dir, String phase) throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        String classPath = Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator))
+                .map(entry -> Path.of(entry).toAbsolutePath().toString())
+                .collect(Collectors.joining(File.pathSeparator));
+        Process process = new ProcessBuilder(java, "-cp", classPath, OfflineQueueTest.class.getName(),
+                dir.toString(), phase).directory(dir.toFile()).inheritIO().start();
+        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            process.destroyForcibly().waitFor();
+            throw new AssertionError(phase + " timed out");
+        }
+        check(process.exitValue() == 0, phase + " failed");
+    }
+
+    private static void check(boolean condition, String reason) {
+        if (!condition) {
+            throw new AssertionError(reason);
+        }
+    }
+}
