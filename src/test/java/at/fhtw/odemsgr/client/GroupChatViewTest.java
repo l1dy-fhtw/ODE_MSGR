@@ -1,10 +1,15 @@
 package at.fhtw.odemsgr.client;
 
+import at.fhtw.odemsgr.model.ImageMessage;
 import at.fhtw.odemsgr.model.TextMessage;
 import javafx.application.Platform;
+import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +21,17 @@ import java.util.concurrent.TimeUnit;
 
 /** Run from an empty temporary working directory, then run again with "reload". */
 public class GroupChatViewTest {
+    private static final byte[] VALID_PNG = new byte[] {
+        (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, (byte) 0xC4,
+        (byte) 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+        0x54, 0x78, (byte) 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, (byte) 0xB4, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, (byte) 0xAE,
+        0x42, 0x60, (byte) 0x82
+    };
     private static final List<TextMessage> sent = new ArrayList<>();
     private static ChatView view;
 
@@ -48,6 +64,14 @@ public class GroupChatViewTest {
             expectLines(reload
                     ? List.of("Daniel: old", "Dio: before", "Daniel: during", "Geldon: group", "Geldon: last")
                     : List.of("Daniel: old", "Dio: before", "Daniel: during", "Geldon: group"));
+            if (!reload) {
+                fx(() -> {
+                    List<String> headers = imageHeaders();
+                    check(headers.size() == 1 && headers.getFirst().contains("team.png"),
+                            "Expected group image card alongside history, got " + headers);
+                    return null;
+                });
+            }
             fx(() -> {
                 view.openConversation("Dio");
                 view.closeGroup("Dio");
@@ -55,6 +79,10 @@ public class GroupChatViewTest {
                 return null;
             });
             expectLines(List.of("Dio: private", "Geldon: reply"));
+            fx(() -> {
+                check(imageHeaders().isEmpty(), "Group image leaked into direct chat after switch");
+                return null;
+            });
             if (!reload) {
                 fx(() -> {
                     view.openConversation("Dio", true);
@@ -89,6 +117,8 @@ public class GroupChatViewTest {
         view.appendIncomingMessage(new TextMessage("Dio", "Geldon", "private"));
         view.appendIncomingMessage(new TextMessage("Dio", "Dio", "before", true));
         check(pane().getRenderedTextLines().stream().noneMatch(line -> line.contains("before")), "Group text leaked into direct chat");
+        view.appendIncomingImage(new ImageMessage("Dio", "Dio", "team.png", VALID_PNG, true, 4));
+        check(imageHeaders().isEmpty(), "Group image leaked into direct chat");
         view.appendIncomingMessage(new TextMessage("Dio", "Gruppe3", "team", true, 2));
         check(pane().getRenderedTextLines().size() == 1, "Gruppe3 leaked into Dio's private chat");
         send("reply");
@@ -115,17 +145,37 @@ public class GroupChatViewTest {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         List<String> actual;
         do {
-            actual = fx(() -> pane().getRenderedTextLines().stream()
-                    .map(line -> {
+            actual = fx(() -> {
+                List<String> lines = new ArrayList<>();
+                for (Node node : pane().getRenderedNodes()) {
+                    if (node instanceof TextArea area) {
+                        check(!area.isEditable(), "Chat text must remain read-only");
+                        check(area.getStyle().contains("-fx-text-fill: -fx-text-base-color;"),
+                                "Chat text missing readable -fx-text-fill style");
+                        String line = area.getText();
                         check(line.matches("^\\[\\d{2}:\\d{2}] .*"), "Missing time");
-                        return line.substring(8);
-                    }).toList());
+                        lines.add(line.substring(8));
+                    }
+                }
+                return lines;
+            });
             if (actual.equals(expected)) {
                 return;
             }
             Thread.sleep(20);
         } while (System.nanoTime() < end);
         throw new AssertionError("Expected " + expected + ", got " + actual);
+    }
+
+    private static List<String> imageHeaders() {
+        List<String> headers = new ArrayList<>();
+        for (Node node : pane().getRenderedNodes()) {
+            if (node instanceof VBox card && !card.getChildren().isEmpty()
+                    && card.getChildren().getFirst() instanceof Label header) {
+                headers.add(header.getText());
+            }
+        }
+        return headers;
     }
 
     private static ChatMessagePane pane() {

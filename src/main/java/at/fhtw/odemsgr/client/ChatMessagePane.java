@@ -37,6 +37,7 @@ public class ChatMessagePane extends ScrollPane {
     private static final String SELECTABLE_TEXT_STYLE =
             "-fx-background-color: transparent;"
                     + " -fx-control-inner-background: transparent;"
+                    + " -fx-text-fill: -fx-text-base-color;"
                     + " -fx-background-insets: 0;"
                     + " -fx-padding: 0;"
                     + " -fx-border-width: 0;"
@@ -105,6 +106,10 @@ public class ChatMessagePane extends ScrollPane {
             }
         }
         return lines;
+    }
+
+    List<Node> getRenderedNodes() {
+        return List.copyOf(messageContainer.getChildren());
     }
 
     private Node createMessageNode(Message msg) {
