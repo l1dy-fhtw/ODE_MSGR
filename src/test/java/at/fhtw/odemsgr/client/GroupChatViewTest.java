@@ -1,6 +1,7 @@
 package at.fhtw.odemsgr.client;
 
 import at.fhtw.odemsgr.model.ImageMessage;
+import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.TextMessage;
 import javafx.application.Platform;
 import javafx.scene.Node;
@@ -64,14 +65,34 @@ public class GroupChatViewTest {
             expectLines(reload
                     ? List.of("Daniel: old", "Dio: before", "Daniel: during", "Geldon: group", "Geldon: last")
                     : List.of("Daniel: old", "Dio: before", "Daniel: during", "Geldon: group"));
-            if (!reload) {
-                fx(() -> {
-                    List<String> headers = imageHeaders();
-                    check(headers.size() == 1 && headers.getFirst().contains("team.png"),
-                            "Expected group image card alongside history, got " + headers);
-                    return null;
-                });
-            }
+            fx(() -> {
+                List<Node> nodes = pane().getRenderedNodes();
+                List<String> headers = imageHeaders();
+                check(headers.size() == 1 && headers.getFirst().contains("team.png"),
+                        "Expected group image card alongside history, got " + headers);
+                int oldIdx = -1;
+                int imgIdx = -1;
+                int beforeIdx = -1;
+                for (int i = 0; i < nodes.size(); i++) {
+                    Node node = nodes.get(i);
+                    if (node instanceof TextArea area) {
+                        if (area.getText().contains("Daniel: old")) {
+                            oldIdx = i;
+                        }
+                        if (area.getText().contains("Dio: before")) {
+                            beforeIdx = i;
+                        }
+                    } else if (node instanceof VBox card && !card.getChildren().isEmpty()
+                            && card.getChildren().getFirst() instanceof Label header
+                            && header.getText().contains("team.png")) {
+                        imgIdx = i;
+                    }
+                }
+                check(oldIdx >= 0 && imgIdx > oldIdx && beforeIdx > imgIdx,
+                        "Expected Daniel: old -> team.png -> Dio: before, got indices "
+                                + oldIdx + ", " + imgIdx + ", " + beforeIdx);
+                return null;
+            });
             fx(() -> {
                 view.openConversation("Dio");
                 view.closeGroup("Dio");
@@ -100,6 +121,10 @@ public class GroupChatViewTest {
                     return null;
                 });
             }
+            fx(() -> {
+                verifyThousandMessagesPerformance();
+                return null;
+            });
         } finally {
             fx(() -> {
                 if (view != null) {
@@ -152,9 +177,12 @@ public class GroupChatViewTest {
                         check(!area.isEditable(), "Chat text must remain read-only");
                         check(area.getStyle().contains("-fx-text-fill: -fx-text-base-color;"),
                                 "Chat text missing readable -fx-text-fill style");
-                        String line = area.getText();
-                        check(line.matches("^\\[\\d{2}:\\d{2}] .*"), "Missing time");
-                        lines.add(line.substring(8));
+                        if (!area.getText().isEmpty()) {
+                            for (String line : area.getText().lines().toList()) {
+                                check(line.matches("^\\[\\d{2}:\\d{2}] .*"), "Missing time");
+                                lines.add(line.substring(8));
+                            }
+                        }
                     }
                 }
                 return lines;
@@ -165,6 +193,29 @@ public class GroupChatViewTest {
             Thread.sleep(20);
         } while (System.nanoTime() < end);
         throw new AssertionError("Expected " + expected + ", got " + actual);
+    }
+
+    private static void verifyThousandMessagesPerformance() {
+        ChatMessagePane perfPane = new ChatMessagePane(null);
+        try {
+            List<Message> many = new ArrayList<>(1000);
+            for (int i = 0; i < 1000; i++) {
+                many.add(new TextMessage("Alice", "Team", "msg " + i, true, i));
+            }
+            long startNs = System.nanoTime();
+            perfPane.setMessages(many);
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
+            check(perfPane.getRenderedNodes().size() == 1,
+                    "Expected 1 coalesced TextArea, got " + perfPane.getRenderedNodes().size());
+            check(perfPane.getRenderedNodes().getFirst() instanceof TextArea,
+                    "Expected TextArea node");
+            check(perfPane.getRenderedTextLines().size() == 1000,
+                    "Expected 1000 rendered lines, got " + perfPane.getRenderedTextLines().size());
+            check(elapsedMs < 500, "Rendering 1000 messages took too long: " + elapsedMs + " ms");
+            System.out.println("1000-message render time: " + elapsedMs + " ms");
+        } finally {
+            perfPane.shutdown();
+        }
     }
 
     private static List<String> imageHeaders() {

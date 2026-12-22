@@ -1,5 +1,7 @@
 package at.fhtw.odemsgr.client;
 
+import at.fhtw.odemsgr.model.ImageMessage;
+import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.TextMessage;
 
 import java.io.File;
@@ -17,6 +19,17 @@ import java.util.stream.Collectors;
 
 public class GroupHistoryStorageTest {
     private static final String TEXT = "Grüße 👋 | 100% %7C %0A \uFFFD %FFFD\r\nzweite Zeile\nEnde";
+    private static final byte[] VALID_PNG = new byte[] {
+        (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, (byte) 0xC4,
+        (byte) 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+        0x54, 0x78, (byte) 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, (byte) 0xB4, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, (byte) 0xAE,
+        0x42, 0x60, (byte) 0x82
+    };
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
@@ -79,6 +92,7 @@ public class GroupHistoryStorageTest {
             Files.write(history, new byte[]{(byte) 0xff, '|'}, StandardOpenOption.APPEND);
         }
         GroupHistoryStorage.saveMessage("Alice", "Team", new TextMessage("Alice", "Team", "first", true, 100));
+        GroupHistoryStorage.saveImageMessage("Alice", "Team", new ImageMessage("Cara", "Team", "diagram.png", VALID_PNG, true, 150));
         GroupHistoryStorage.saveMessage("Bob", "Team", new TextMessage("Alice", "Team", "other user", true, 110));
         GroupHistoryStorage.saveMessage("Alice", "Other", new TextMessage("Cara", "Other", "other group", true, 120));
         FileStorage.saveMessage("Alice", "Team", new TextMessage("Alice", "Team", "private", 130));
@@ -105,6 +119,15 @@ public class GroupHistoryStorageTest {
         verifyMessage(team.get(2), "Cara", "Team", "old record", 300);
         verifyMessage(team.get(0), "Alice", "Team", "first", 100);
         verifyMessage(team.get(1), "Bob", "Team", TEXT, 200);
+        List<Message> conversation = GroupHistoryStorage.loadConversation("Alice", "Team");
+        check(conversation.size() == 4, "Expected 3 texts + 1 image in group conversation, got " + conversation.size());
+        verifyMessage((TextMessage) conversation.get(0), "Alice", "Team", "first", 100);
+        check(conversation.get(1) instanceof ImageMessage img
+                && img.isGroup() && "Cara".equals(img.getSender()) && "Team".equals(img.getReceiver())
+                && "diagram.png".equals(img.getFileName()) && img.getTimestamp() == 150
+                && Arrays.equals(VALID_PNG, img.getImageBytes()), "Wrong group image on reload");
+        verifyMessage((TextMessage) conversation.get(2), "Bob", "Team", TEXT, 200);
+        verifyMessage((TextMessage) conversation.get(3), "Cara", "Team", "old record", 300);
         verifyMessage(GroupHistoryStorage.loadHistory("Bob", "Team").getFirst(),
                 "Alice", "Team", "other user", 110);
         verifyMessage(GroupHistoryStorage.loadHistory("Alice", "Other").getFirst(),

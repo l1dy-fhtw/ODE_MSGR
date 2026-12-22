@@ -54,6 +54,9 @@ public class ChatMessagePane extends ScrollPane {
     private final Map<ImageMessage, Image> thumbnailCache = new WeakHashMap<>();
     private final List<ChangeListener<Number>> widthListeners = new ArrayList<>();
     private long renderGeneration = 0;
+    private TextArea activeTextBlock;
+    private Runnable activeTextHeightUpdater;
+    private boolean scrollPending = false;
 
     public ChatMessagePane(Consumer<ImageMessage> onSaveImage) {
         this.onSaveImage = onSaveImage;
@@ -69,19 +72,33 @@ public class ChatMessagePane extends ScrollPane {
     public void clear() {
         renderGeneration++;
         detachWidthListeners();
+        resetActiveTextBlock();
         messageContainer.getChildren().clear();
     }
 
     public void setMessages(List<Message> messages) {
         renderGeneration++;
         detachWidthListeners();
+        resetActiveTextBlock();
         messageContainer.getChildren().clear();
         if (messages != null) {
+            StringBuilder textBuffer = new StringBuilder();
             for (Message msg : messages) {
-                if (msg != null) {
-                    messageContainer.getChildren().add(createMessageNode(msg));
+                if (msg == null) {
+                    continue;
+                }
+                if (msg instanceof ImageMessage imageMsg) {
+                    flushTextBuffer(textBuffer);
+                    messageContainer.getChildren().add(createImageCard(imageMsg));
+                    resetActiveTextBlock();
+                } else {
+                    if (!textBuffer.isEmpty()) {
+                        textBuffer.append('\n');
+                    }
+                    textBuffer.append(formatTextLine(msg));
                 }
             }
+            flushTextBuffer(textBuffer);
         }
         scrollToBottom();
     }
@@ -90,7 +107,18 @@ public class ChatMessagePane extends ScrollPane {
         if (msg == null) {
             return;
         }
-        messageContainer.getChildren().add(createMessageNode(msg));
+        if (msg instanceof ImageMessage imageMsg) {
+            messageContainer.getChildren().add(createImageCard(imageMsg));
+            resetActiveTextBlock();
+        } else {
+            String line = formatTextLine(msg);
+            if (activeTextBlock != null) {
+                activeTextBlock.appendText("\n" + line);
+                activeTextHeightUpdater.run();
+            } else {
+                addTextBlock(line);
+            }
+        }
         scrollToBottom();
     }
 
@@ -101,8 +129,8 @@ public class ChatMessagePane extends ScrollPane {
     List<String> getRenderedTextLines() {
         List<String> lines = new ArrayList<>();
         for (Node node : messageContainer.getChildren()) {
-            if (node instanceof TextArea area) {
-                lines.add(area.getText());
+            if (node instanceof TextArea area && !area.getText().isEmpty()) {
+                area.getText().lines().forEach(lines::add);
             }
         }
         return lines;
@@ -112,18 +140,27 @@ public class ChatMessagePane extends ScrollPane {
         return List.copyOf(messageContainer.getChildren());
     }
 
-    private Node createMessageNode(Message msg) {
-        if (msg instanceof TextMessage textMsg) {
-            return createSelectableText("[" + formatTime(textMsg.getTimestamp()) + "] "
-                    + textMsg.getSender() + ": " + textMsg.getText());
-        }
-        if (msg instanceof ImageMessage imageMsg) {
-            return createImageCard(imageMsg);
-        }
-        return createSelectableText(msg.formatForLog());
+    private void resetActiveTextBlock() {
+        activeTextBlock = null;
+        activeTextHeightUpdater = null;
     }
 
-    private TextArea createSelectableText(String content) {
+    private void flushTextBuffer(StringBuilder textBuffer) {
+        if (!textBuffer.isEmpty()) {
+            addTextBlock(textBuffer.toString());
+            textBuffer.setLength(0);
+        }
+    }
+
+    private String formatTextLine(Message msg) {
+        if (msg instanceof TextMessage textMsg) {
+            return "[" + formatTime(textMsg.getTimestamp()) + "] "
+                    + textMsg.getSender() + ": " + textMsg.getText();
+        }
+        return msg.formatForLog();
+    }
+
+    private TextArea addTextBlock(String content) {
         TextArea area = new TextArea(content);
         area.setEditable(false);
         area.setWrapText(true);
@@ -135,6 +172,7 @@ public class ChatMessagePane extends ScrollPane {
         Text measure = new Text(content);
         measure.fontProperty().bind(area.fontProperty());
         Runnable updateHeight = () -> {
+            measure.setText(area.getText());
             double wrapWidth = Math.max(100.0, messageContainer.getWidth() - 32.0);
             measure.setWrappingWidth(wrapWidth);
             double height = Math.ceil(measure.getLayoutBounds().getHeight()) + 12.0;
@@ -147,6 +185,10 @@ public class ChatMessagePane extends ScrollPane {
         messageContainer.widthProperty().addListener(listener);
         updateHeight.run();
         Platform.runLater(updateHeight);
+
+        messageContainer.getChildren().add(area);
+        activeTextBlock = area;
+        activeTextHeightUpdater = updateHeight;
         return area;
     }
 
@@ -226,7 +268,12 @@ public class ChatMessagePane extends ScrollPane {
     }
 
     private void scrollToBottom() {
+        if (scrollPending) {
+            return;
+        }
+        scrollPending = true;
         Platform.runLater(() -> {
+            scrollPending = false;
             applyCss();
             layout();
             setVvalue(1.0);
