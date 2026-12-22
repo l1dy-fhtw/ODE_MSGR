@@ -86,9 +86,9 @@ flowchart LR
 - [x] **Local Persistence *(File I/O)*:** Die Chat-Verläufe sowie User-Daten werden lokal gespeichert und nach einem Neustart automatisch wieder geladen.
 
 ### PP2 – Should Haves *(Befriedigend)*
-- [ ] **Group Creation & Admin:** UserInnen können Gruppenchats erstellen (der Ersteller ist Admin) und andere Mitglieder zur Gruppe hinzufügen oder entfernen. Gruppen werden gespeichert und nach einem Neustart wieder geladen.
-- [ ] **Real-Time Group Messaging:** Nachrichten, die in einer Gruppe gesendet werden, werden allen Gruppenmitgliedern in Echtzeit zugestellt.
-- [ ] **Image Messaging & Download:** UserInnen können Bilddateien (`.png`/`.jpg`) in Einzel- und Gruppenchats versenden und empfangen/herunterladen.
+- [x] **Group Creation & Admin:** UserInnen können Gruppenchats erstellen (der Ersteller ist Admin) und andere Mitglieder zur Gruppe hinzufügen oder entfernen. Gruppen werden gespeichert und nach einem Neustart wieder geladen.
+- [x] **Real-Time Group Messaging:** Nachrichten, die in einer Gruppe gesendet werden, werden allen Gruppenmitgliedern in Echtzeit zugestellt.
+- [x] **Image Messaging & Download:** UserInnen können Bilddateien (`.png`/`.jpg`) in Einzel- und Gruppenchats versenden und empfangen/herunterladen.
 
 ### PP3 – Nice to Haves *(Gut)*
 - [ ] **Persistent Chat Background:** UserInnen können einen persönlichen Chat-Hintergrund festlegen, der auch nach dem erneuten Einloggen erhalten bleibt.
