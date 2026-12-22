@@ -17,8 +17,7 @@ public class ClientHandler implements Runnable {
     @Override
     public void run() {
         try {
-            out = new ObjectOutputStream(socket.getOutputStream());
-            out.flush();
+            initializeOutput();
             in = new ObjectInputStream(socket.getInputStream());
 
             while (true) {
@@ -47,21 +46,44 @@ public class ClientHandler implements Runnable {
                 ServerMain.broadcastContacts();
             }
         } finally {
-            try {
-                socket.close();
-            } catch (IOException e) {
-                System.err.println("Could not close client socket: " + e.getMessage());
-            }
+            closeSocket();
         }
     }
 
-    public synchronized void send(Message msg) {
+    private synchronized void initializeOutput() throws IOException {
+        ObjectOutputStream stream = new ObjectOutputStream(socket.getOutputStream());
+        stream.flush();
+        out = stream;
+    }
+
+    public void send(Message msg) {
+        trySend(msg);
+    }
+
+    /** True means the local socket write and flush succeeded. There is no client acknowledgement. */
+    public synchronized boolean trySend(Message msg) {
+        if (out == null || socket.isClosed() || socket.isOutputShutdown()) {
+            return false;
+        }
         try {
             out.writeObject(msg);
-            out.flush();
             out.reset();
+            out.flush();
+            return true;
         } catch (IOException e) {
+            // A partial write can leave the object stream unusable.
+            out = null;
+            closeSocket();
             System.err.println("Send error: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private void closeSocket() {
+        try {
+            socket.close();
+        } catch (IOException e) {
+            System.err.println("Could not close client socket: " + e.getMessage());
         }
     }
 

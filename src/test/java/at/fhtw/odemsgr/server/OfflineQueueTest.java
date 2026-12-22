@@ -6,7 +6,14 @@ import at.fhtw.odemsgr.model.SystemMessage;
 import at.fhtw.odemsgr.model.TextMessage;
 
 import java.io.File;
+import java.io.FilterOutputStream;
 import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -28,6 +35,8 @@ public class OfflineQueueTest {
                 run(dir, "write");
                 run(dir, "restart");
                 run(dir, "retry");
+                run(dir, "socketFailure");
+                run(dir, "socketRetry");
                 run(dir, "verify");
             } finally {
                 try (var files = Files.walk(dir)) {
@@ -44,8 +53,11 @@ public class OfflineQueueTest {
             case "write" -> writeMessages();
             case "restart" -> afterRestart();
             case "retry" -> retryAfterRestart();
+            case "socketFailure" -> socketDelivery(false);
+            case "socketRetry" -> socketDelivery(true);
             case "verify" -> {
                 check(drain("Bob").isEmpty(), "Delivered messages returned after restart");
+                check(drain("Eve").isEmpty(), "Socket retry left messages pending");
                 concurrentAccess();
                 damagedQueue();
             }
@@ -90,6 +102,72 @@ public class OfflineQueueTest {
         check(rest.stream().map(TextMessage::getText).toList().equals(List.of("shared", "last", "new")),
                 "Incorrect retry order");
         check(rest.getFirst().getReceiver().equals("Team"), "Group target changed");
+    }
+
+    private static void socketDelivery(boolean retry) throws Exception {
+        try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             TestSocket socket = new TestSocket(listener);
+             Socket peer = listener.accept()) {
+            peer.setSoTimeout(5000);
+            ClientHandler handler = new ClientHandler(socket);
+            if (!retry) {
+                for (String text : List.of("first", "second", "third")) {
+                    OfflineQueue.enqueue("Eve", new TextMessage("Alice", "Eve", text));
+                }
+                check(OfflineQueue.drain("Eve", handler::trySend) == 0, "Uninitialized socket accepted messages");
+            }
+
+            Thread worker = Thread.startVirtualThread(handler);
+            try (ObjectOutputStream output = new ObjectOutputStream(peer.getOutputStream());
+                 ObjectInputStream input = new ObjectInputStream(peer.getInputStream())) {
+                if (retry) {
+                    check(OfflineQueue.drain("Eve", handler::trySend) == 2, "Wrong retry count");
+                    expectText(input, "second");
+                    expectText(input, "third");
+                    socket.shutdownOutput();
+                    check(!handler.trySend(new TextMessage("Alice", "Eve", "late")), "Output shut down");
+                } else {
+                    handler.send(new TextMessage("Alice", "Eve", "legacy"));
+                    expectText(input, "legacy");
+                    int count = OfflineQueue.drain("Eve", message -> {
+                        socket.failWrites = ((TextMessage) message).getText().equals("second");
+                        return handler.trySend(message);
+                    });
+                    check(count == 1 && socket.isClosed(), "Write failure did not stop delivery");
+                    expectText(input, "first");
+                    check(!handler.trySend(new TextMessage("Alice", "Eve", "late")), "Broken stream reused");
+                }
+            }
+            worker.join(5000);
+            check(!worker.isAlive(), "Client handler did not stop");
+        }
+    }
+
+    private static void expectText(ObjectInputStream input, String text) throws Exception {
+        check(input.readObject() instanceof TextMessage message && text.equals(message.getText()),
+                "Expected socket message: " + text);
+    }
+
+    // A real TCP disconnect may only be detected on a later write.
+    private static class TestSocket extends Socket {
+        private volatile boolean failWrites;
+
+        TestSocket(ServerSocket listener) throws IOException {
+            super(listener.getInetAddress(), listener.getLocalPort());
+        }
+
+        @Override
+        public OutputStream getOutputStream() throws IOException {
+            return new FilterOutputStream(super.getOutputStream()) {
+                @Override
+                public void write(int value) throws IOException {
+                    if (failWrites) {
+                        throw new IOException("Simulated socket write failure");
+                    }
+                    super.write(value);
+                }
+            };
+        }
     }
 
     private static void damagedQueue() throws Exception {
