@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -127,7 +128,7 @@ public class ChatView extends BorderPane {
     }
 
     public void closeGroup(String group) {
-        if (activeIsGroup && group != null && group.equals(activePartner)) {
+        if (activeIsGroup && Objects.equals(activePartner, group)) {
             stopStatusTimer();
             activePartner = null;
             activeIsGroup = false;
