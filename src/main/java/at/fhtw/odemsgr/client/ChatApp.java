@@ -113,6 +113,9 @@ public class ChatApp extends Application {
             case IMAGE -> chatView.appendIncomingImage((ImageMessage) msg);
             case GROUP_UPDATE -> {
                 GroupMessage update = (GroupMessage) msg;
+                if (update.getMembers() == null || update.getGroup() == null) {
+                    return;
+                }
                 groupView.applyUpdate(update);
                 if (!update.getMembers().contains(currentUser)) {
                     chatView.closeGroup(update.getGroup());
