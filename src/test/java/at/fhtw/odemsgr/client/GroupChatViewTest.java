@@ -48,6 +48,7 @@ public class GroupChatViewTest {
             if (!reload) {
                 checkFailedDirectSaves();
             }
+            checkOfflineContacts(reload);
             // Hold the storage lock so the FX actions run while the worker is waiting.
             synchronized (GroupHistoryStorage.class) {
                 fx(() -> {
@@ -138,6 +139,41 @@ public class GroupChatViewTest {
             Platform.exit();
         }
         System.out.println("GROUP CHAT VIEW PASSED: " + (reload ? "reload" : "write"));
+    }
+
+    private static void checkOfflineContacts(boolean reload) throws Exception {
+        String partner = "Eva|50%";
+        if (!reload) {
+            FileStorage.saveMessage("Bob", partner, new TextMessage("Bob", partner, "sent"));
+            FileStorage.saveMessage("Other", "Bob", new TextMessage("Other", "Bob", "other user's copy"));
+            check(FileStorage.saveImageMessage("Bob", "Cara",
+                    new ImageMessage("Cara", "Bob", "photo.png", VALID_PNG, false)), "Image history");
+        }
+        check(List.copyOf(FileStorage.loadChatPartners("Bob")).equals(List.of("Cara", partner)),
+                "Missing local chat or another user's history exposed");
+        ContactList contacts = fx(() -> {
+            ContactList list = new ContactList();
+            list.loadFor("Bob");
+            list.setOnline(List.of("Cara", "OnlineOnly"));
+            list.remember("Alice");
+            list.remember("Alice");
+            return list;
+        });
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!fx(() -> contacts.getItems().contains(partner))) {
+            check(System.nanoTime() < end, "Offline history was not loaded");
+            Thread.sleep(20);
+        }
+        fx(() -> {
+            check(contacts.getItems().equals(List.of("Cara", "OnlineOnly", "Alice", partner)),
+                    "History replaced a new contact or duplicated an online user");
+            contacts.getSelectionModel().select("Alice");
+            contacts.setOnline(List.of("Alice"));
+            contacts.setOnline(List.of());
+            check(contacts.getItems().equals(List.of("Alice", "Cara", partner))
+                    && "Alice".equals(contacts.getSelectionModel().getSelectedItem()), "Status change lost chat");
+            return null;
+        });
     }
 
     private static void checkFailedDirectSaves() throws Exception {
