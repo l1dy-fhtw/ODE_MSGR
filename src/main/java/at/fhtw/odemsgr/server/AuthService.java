@@ -14,22 +14,44 @@ import java.util.HexFormat;
 public class AuthService {
     private static final Path USERS_FILE = Path.of("data", "users.txt");
 
-    public static synchronized void handleLogin(SystemMessage msg, ClientHandler client) {
+    public static void handleLogin(SystemMessage msg, ClientHandler client) {
         String user = msg.getSender();
-        String error = client.getUsername() != null ? "Already logged in on this connection" : checkLogin(user, msg.getInfo());
-        client.send(new SystemMessage(MessageType.LOGIN, "SERVER", error == null ? "OK" : error, error == null, null));
-        if (error != null) {
+        String password = msg.getInfo();
+        if (client.getUsername() != null) {
+            reply(client, "Already logged in on this connection");
             return;
         }
-        client.setUsername(user);
-        ServerMain.addClient(user, client);
-        ServerMain.broadcastContacts();
+        if (user == null || user.isBlank() || user.contains(";") || user.contains("\n") || user.contains("\r")
+                || password == null || password.isEmpty()) {
+            reply(client, "Username and password required");
+            return;
+        }
+
+        // A live send must not overtake older messages during this user's login.
+        synchronized (OfflineQueue.lockFor(user)) {
+            String error = checkLogin(user, password);
+            if (!reply(client, error) || error != null) {
+                return;
+            }
+            client.setUsername(user);
+            ServerMain.addClient(user, client);
+            ServerMain.broadcastContacts();
+            GroupService.sendGroupsTo(client);
+            MessageDelivery.replay(client);
+        }
     }
 
-    private static String checkLogin(String user, String password) {
-        if (user == null || user.isBlank() || user.contains(";") || user.contains("\n") || user.contains("\r") || password == null || password.isEmpty()) {
-            return "Username and password required";
-        }
+    private static boolean reply(ClientHandler client, String error) {
+        return client.trySend(new SystemMessage(MessageType.LOGIN, "SERVER",
+                error == null ? "OK" : error, error == null, null));
+    }
+
+    static synchronized boolean isRegistered(String user) throws IOException {
+        String[] entry = findUser(user);
+        return entry != null && user.equals(entry[0]);
+    }
+
+    private static synchronized String checkLogin(String user, String password) {
         if (ServerMain.getClient(user) != null) {
             return "User is already logged in";
         }

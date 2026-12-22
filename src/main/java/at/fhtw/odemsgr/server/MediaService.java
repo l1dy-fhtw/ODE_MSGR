@@ -30,12 +30,7 @@ public class MediaService {
             if (msg.getSender().equals(msg.getReceiver())) {
                 return;
             }
-            ClientHandler target = ServerMain.getClient(msg.getReceiver());
-            if (target != null) {
-                target.send(msg);
-            } else {
-                System.out.println("[MEDIA] Receiver offline: " + msg.getReceiver());
-            }
+            MessageDelivery.sendOrQueue(msg.getReceiver(), msg);
             return;
         }
 
@@ -48,11 +43,8 @@ public class MediaService {
 
         Set<String> uniqueMembers = new LinkedHashSet<>(members);
         for (String member : uniqueMembers) {
-            if (member != null && !member.equals(msg.getSender())) {
-                ClientHandler target = ServerMain.getClient(member);
-                if (target != null) {
-                    target.send(msg);
-                }
+            if (!isBlank(member) && !member.equals(msg.getSender())) {
+                MessageDelivery.sendOrQueue(member, msg);
             }
         }
     }

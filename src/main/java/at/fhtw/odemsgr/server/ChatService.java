@@ -31,12 +31,7 @@ public class ChatService {
 
         System.out.println("[CHAT] " + msg.formatForLog());
 
-        ClientHandler target = ServerMain.getClient(msg.getReceiver());
-        if (target != null) {
-            target.send(msg);
-        } else {
-            System.out.println("[CHAT] Receiver offline: " + msg.getReceiver());
-        }
+        MessageDelivery.sendOrQueue(msg.getReceiver(), msg);
     }
 
     private static void handleGroupText(TextMessage msg) {
@@ -52,10 +47,7 @@ public class ChatService {
             if (isBlank(member) || member.equals(msg.getSender())) {
                 continue;
             }
-            ClientHandler target = ServerMain.getClient(member);
-            if (target != null) {
-                target.send(msg);
-            }
+            MessageDelivery.sendOrQueue(member, msg);
         }
     }
 

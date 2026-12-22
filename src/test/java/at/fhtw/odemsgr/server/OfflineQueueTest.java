@@ -32,6 +32,8 @@ public class OfflineQueueTest {
         if (args.length == 0) {
             Path dir = Files.createTempDirectory("ode-offline-");
             try {
+                run(dir, "offlineSend");
+                run(dir, "offlineLogin");
                 run(dir, "write");
                 run(dir, "restart");
                 run(dir, "retry");
@@ -50,6 +52,8 @@ public class OfflineQueueTest {
         }
         check(Files.isSameFile(Path.of("."), Path.of(args[0])), "Unexpected test directory");
         switch (args[1]) {
+            case "offlineSend" -> OfflineDeliveryIntegrationTest.sendWhileOffline();
+            case "offlineLogin" -> OfflineDeliveryIntegrationTest.loginAfterRestart();
             case "write" -> writeMessages();
             case "restart" -> afterRestart();
             case "retry" -> retryAfterRestart();

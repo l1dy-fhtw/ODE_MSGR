@@ -22,8 +22,9 @@ public class GroupChatServiceTest {
         }
 
         @Override
-        public void send(Message message) {
+        public boolean trySend(Message message) {
             inbox.add(message);
+            return true;
         }
 
         void expect(Message... messages) {
