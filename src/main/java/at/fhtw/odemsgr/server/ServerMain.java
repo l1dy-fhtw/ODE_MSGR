@@ -13,6 +13,7 @@ public class ServerMain {
 
     public static void main(String[] args) {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 5555;
+        ChatService.setGroupMembersResolver(GroupService::getMembers);
         try (ServerSocket serverSocket = new ServerSocket(port)) {
             System.out.println("ODE_MSGR Server started on port " + port);
             while (true) {

@@ -4,6 +4,7 @@ import at.fhtw.odemsgr.model.GroupMessage;
 import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.MessageType;
 import at.fhtw.odemsgr.model.SystemMessage;
+import at.fhtw.odemsgr.model.TextMessage;
 
 import java.io.File;
 import java.io.IOException;
@@ -32,6 +33,7 @@ public class GroupIntegrationTest {
         private final BlockingQueue<SystemMessage> logins = new LinkedBlockingQueue<>();
         private final BlockingQueue<SystemMessage> errors = new LinkedBlockingQueue<>();
         private final BlockingQueue<GroupMessage> updates = new LinkedBlockingQueue<>();
+        private final BlockingQueue<TextMessage> texts = new LinkedBlockingQueue<>();
         private final String name;
 
         private Client(String name) {
@@ -42,6 +44,7 @@ public class GroupIntegrationTest {
             switch (msg.getType()) {
                 case LOGIN -> logins.offer((SystemMessage) msg);
                 case ERROR -> errors.offer((SystemMessage) msg);
+                case TEXT -> texts.offer((TextMessage) msg);
                 case GROUP_UPDATE -> updates.offer((GroupMessage) msg);
                 default -> {
                 }
@@ -88,10 +91,15 @@ public class GroupIntegrationTest {
                 awaitUpdate(client, "team", List.of("alice", "bob", "carol"));
             }
 
+            alice.connection.send(new TextMessage("alice", "team", "hello", true));
+            awaitText(bob, "alice", "team", "hello", true);
+            awaitText(carol, "alice", "team", "hello", true);
+
             alice.send(MessageType.GROUP_REMOVE, "team", "carol");
             for (Client client : List.of(alice, bob, carol)) {
                 awaitUpdate(client, "team", List.of("alice", "bob"));
             }
+            checkRemoval(alice, bob, carol);
             carol.send(MessageType.GROUP_ADD, "team", "carol");
             awaitError(carol, "Group not found");
 
@@ -139,6 +147,27 @@ public class GroupIntegrationTest {
             deleteDir(dir);
         }
         System.exit(exitCode);
+    }
+
+    private static void checkRemoval(Client alice, Client bob, Client carol) throws InterruptedException {
+        // Each direct message follows a group send on the same connection, so no sleeps are needed.
+        carol.connection.send(new TextMessage("carol", "team", "blocked", true));
+        carol.connection.send(new TextMessage("carol", "alice", "private"));
+        awaitText(alice, "carol", "alice", "private", false);
+
+        bob.connection.send(new TextMessage("bob", "team", "members only", true));
+        bob.connection.send(new TextMessage("bob", "carol", "still private"));
+        awaitText(alice, "bob", "team", "members only", true);
+        awaitText(carol, "bob", "carol", "still private", false);
+        check(bob.texts.isEmpty(), "Unexpected echo, duplicate or text from a removed member");
+    }
+
+    private static void awaitText(Client client, String sender, String receiver, String text, boolean group)
+            throws InterruptedException {
+        TextMessage msg = poll(client.texts, "TEXT for " + client.name);
+        check(sender.equals(msg.getSender()) && receiver.equals(msg.getReceiver())
+                        && text.equals(msg.getText()) && group == msg.isGroup(),
+                "Unexpected text for " + client.name + ": " + msg.formatForLog());
     }
 
     private static Process startServer(Path dir, int port) throws IOException {
