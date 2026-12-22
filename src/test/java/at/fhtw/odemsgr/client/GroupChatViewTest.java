@@ -3,7 +3,6 @@ package at.fhtw.odemsgr.client;
 import at.fhtw.odemsgr.model.TextMessage;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
-import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 
@@ -32,7 +31,7 @@ public class GroupChatViewTest {
             // Hold the storage lock so the FX actions run while the worker is waiting.
             synchronized (GroupHistoryStorage.class) {
                 fx(() -> {
-                    view = new ChatView(sent::add);
+                    view = new ChatView(msg -> sent.add((TextMessage) msg));
                     view.setCurrentUser("Geldon");
                     if (!reload) {
                         exerciseChats();
@@ -61,10 +60,10 @@ public class GroupChatViewTest {
                     view.openConversation("Dio", true);
                     view.closeGroup("Dio");
                     check(view.getActivePartner() == null
-                            && input().isDisabled() && area().getText().isEmpty(), "Removal left group active");
+                            && input().isDisabled() && pane().getRenderedTextLines().isEmpty(), "Removal left group active");
                     view.setCurrentUser("Daniel");
                     view.openConversation("Dio", true);
-                    check(area().getText().isEmpty(), "Previous user's history visible");
+                    check(pane().getRenderedTextLines().isEmpty(), "Previous user's history visible");
                     view.setCurrentUser("Geldon");
                     view.openConversation("Dio", true);
                     send("last");
@@ -89,9 +88,9 @@ public class GroupChatViewTest {
         view.openConversation("Dio");
         view.appendIncomingMessage(new TextMessage("Dio", "Geldon", "private"));
         view.appendIncomingMessage(new TextMessage("Dio", "Dio", "before", true));
-        check(!area().getText().contains("before"), "Group text leaked into direct chat");
+        check(pane().getRenderedTextLines().stream().noneMatch(line -> line.contains("before")), "Group text leaked into direct chat");
         view.appendIncomingMessage(new TextMessage("Dio", "Gruppe3", "team", true, 2));
-        check(area().getText().lines().count() == 1, "Gruppe3 leaked into Dio's private chat");
+        check(pane().getRenderedTextLines().size() == 1, "Gruppe3 leaked into Dio's private chat");
         send("reply");
         view.openConversation("Gruppe3", true);
         view.appendIncomingMessage(new TextMessage("Dio", "Gruppe3", "same", true, 3));
@@ -116,7 +115,7 @@ public class GroupChatViewTest {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         List<String> actual;
         do {
-            actual = fx(() -> area().getText().lines()
+            actual = fx(() -> pane().getRenderedTextLines().stream()
                     .map(line -> {
                         check(line.matches("^\\[\\d{2}:\\d{2}] .*"), "Missing time");
                         return line.substring(8);
@@ -129,8 +128,8 @@ public class GroupChatViewTest {
         throw new AssertionError("Expected " + expected + ", got " + actual);
     }
 
-    private static TextArea area() {
-        return (TextArea) view.getCenter();
+    private static ChatMessagePane pane() {
+        return (ChatMessagePane) view.getCenter();
     }
 
     private static TextField input() {

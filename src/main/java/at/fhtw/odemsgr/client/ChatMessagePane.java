@@ -97,6 +97,16 @@ public class ChatMessagePane extends ScrollPane {
         imageDecoder.shutdownNow();
     }
 
+    List<String> getRenderedTextLines() {
+        List<String> lines = new ArrayList<>();
+        for (Node node : messageContainer.getChildren()) {
+            if (node instanceof TextArea area) {
+                lines.add(area.getText());
+            }
+        }
+        return lines;
+    }
+
     private Node createMessageNode(Message msg) {
         if (msg instanceof TextMessage textMsg) {
             return createSelectableText("[" + formatTime(textMsg.getTimestamp()) + "] "
