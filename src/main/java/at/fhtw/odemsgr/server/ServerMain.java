@@ -12,8 +12,9 @@ public class ServerMain {
     private static final Map<String, ClientHandler> clients = new HashMap<>();
 
     public static void main(String[] args) {
-        try (ServerSocket serverSocket = new ServerSocket(5555)) {
-            System.out.println("ODE_MSGR Server started on port 5555");
+        int port = args.length > 0 ? Integer.parseInt(args[0]) : 5555;
+        try (ServerSocket serverSocket = new ServerSocket(port)) {
+            System.out.println("ODE_MSGR Server started on port " + port);
             while (true) {
                 Socket socket = serverSocket.accept();
                 new Thread(new ClientHandler(socket)).start();

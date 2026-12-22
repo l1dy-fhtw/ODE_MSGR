@@ -38,3 +38,5 @@ build/
 
 ### Server data ###
 /data/users.txt
+/data/groups.txt
+/data/groups.txt.tmp
