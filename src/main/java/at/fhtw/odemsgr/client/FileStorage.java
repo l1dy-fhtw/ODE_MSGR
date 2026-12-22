@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 public class FileStorage {
@@ -176,6 +178,52 @@ public class FileStorage {
 
         history.sort(Comparator.comparingLong(Message::getTimestamp));
         return history;
+    }
+
+    static Set<String> loadChatPartners(String user) {
+        Set<String> partners = new TreeSet<>();
+        File[] files = CHAT_DIRECTORY.listFiles((dir, name) -> name.endsWith(".txt"));
+        if (files == null || user == null || user.isBlank()) {
+            return partners;
+        }
+        for (File file : files) {
+            try {
+                String partner = readPartner(file, user);
+                if (partner != null) {
+                    partners.add(partner);
+                }
+            } catch (IOException e) {
+                System.err.println("Could not read chat partners from " + file.getName() + ": " + e.getMessage());
+            }
+        }
+        return partners;
+    }
+
+    private static String readPartner(File file, String user) throws IOException {
+        try (BufferedReader reader = new BufferedReader(new FileReader(file, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                // Image records have an extra prefix. No media files need to be loaded here.
+                String[] fields = line.split("\\|", -1);
+                boolean image = line.startsWith(IMAGE_RECORD_PREFIX);
+                if (fields.length != (image ? 7 : 5) || !line.endsWith("|")) {
+                    continue;
+                }
+                String sender = unescape(fields[image ? 2 : 1]);
+                String receiver = unescape(fields[image ? 3 : 2]);
+                if (!validUsers(sender, receiver) || sender.equals(receiver)) {
+                    continue;
+                }
+                // Both participants may have their own copy on the same computer.
+                if (file.equals(historyFile(sender, receiver))) {
+                    return user.equals(sender) ? receiver : null;
+                }
+                if (file.equals(historyFile(receiver, sender))) {
+                    return user.equals(receiver) ? sender : null;
+                }
+            }
+        }
+        return null;
     }
 
     private static boolean validUsers(String myUser, String partnerUser) {

@@ -9,7 +9,6 @@ import at.fhtw.odemsgr.model.TextMessage;
 import javafx.application.Application;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
-import javafx.scene.control.ListView;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
 
@@ -17,7 +16,7 @@ import java.util.List;
 
 public class ChatApp extends Application {
     private final ServerConnection connection = new ServerConnection();
-    private final ListView<String> contactList = new ListView<>();
+    private final ContactList contactList = new ContactList();
     private final ChatView chatView = new ChatView(connection::send);
     private final GroupView groupView = new GroupView(connection::send);
     private String host;
@@ -33,9 +32,9 @@ public class ChatApp extends Application {
         host = resolveParam("host", "chat.host", "localhost");
         port = parsePort(resolveParam("port", "chat.port", "5555"), 5555);
 
-        contactList.setPrefWidth(180);
         contactList.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, selected) -> {
             if (selected != null) {
+                contactList.remember(selected);
                 groupView.clearSelection();
                 chatView.openConversation(selected);
             }
@@ -82,6 +81,7 @@ public class ChatApp extends Application {
 
     private void handleLoginResponse(SystemMessage response) {
         if (response.isSuccess()) {
+            contactList.loadFor(currentUser);
             primaryStage.setTitle("ODE_MSGR - " + currentUser);
             primaryStage.getScene().setRoot(chatRoot);
         } else {
@@ -99,18 +99,25 @@ public class ChatApp extends Application {
             case CONTACT_LIST -> {
                 List<String> contacts = ((SystemMessage) msg).getContacts();
                 List<String> filtered = contacts == null ? List.of() : contacts.stream()
-                        .filter(u -> u != null && !u.equals(currentUser))
+                        .filter(u -> u != null && !u.isBlank() && !u.equals(currentUser))
                         .toList();
-                String prev = contactList.getSelectionModel().getSelectedItem();
-                contactList.getSelectionModel().clearSelection();
-                contactList.getItems().setAll(filtered);
+                contactList.setOnline(filtered);
                 groupView.setContacts(filtered);
-                if (prev != null && filtered.contains(prev)) {
-                    contactList.getSelectionModel().select(prev);
-                }
             }
-            case TEXT -> chatView.appendIncomingMessage((TextMessage) msg);
-            case IMAGE -> chatView.appendIncomingImage((ImageMessage) msg);
+            case TEXT -> {
+                TextMessage text = (TextMessage) msg;
+                if (!text.isGroup() && currentUser.equals(text.getReceiver())) {
+                    contactList.remember(text.getSender());
+                }
+                chatView.appendIncomingMessage(text);
+            }
+            case IMAGE -> {
+                ImageMessage image = (ImageMessage) msg;
+                if (!image.isGroup() && currentUser.equals(image.getReceiver())) {
+                    contactList.remember(image.getSender());
+                }
+                chatView.appendIncomingImage(image);
+            }
             case GROUP_UPDATE -> {
                 GroupMessage update = (GroupMessage) msg;
                 if (update.getMembers() == null || update.getGroup() == null) {
