@@ -1,5 +1,6 @@
 package at.fhtw.odemsgr.server;
 
+import at.fhtw.odemsgr.model.ImageMessage;
 import at.fhtw.odemsgr.model.Message;
 import at.fhtw.odemsgr.model.TextMessage;
 
@@ -26,13 +27,16 @@ import java.util.function.Predicate;
 public final class OfflineQueue {
     private static final Path DIRECTORY = Path.of("data", "offline");
     private static final ConcurrentHashMap<Path, Object> LOCKS = new ConcurrentHashMap<>();
-    // PR #30 supplies ImageMessage. Keep a narrow allowlist without a compile-time dependency.
-    private static final String IMAGE_CLASS = "at.fhtw.odemsgr.model.ImageMessage";
     private static final ObjectInputFilter FILTER = ObjectInputFilter.Config.createFilter(
-            "maxdepth=8;maxarray=5242880;java.lang.Enum;at.fhtw.odemsgr.model.MessageType;"
-                    + Message.class.getName() + ";" + TextMessage.class.getName() + ";" + IMAGE_CLASS + ";!*");
+            "maxdepth=8;maxarray=" + ImageMessage.MAX_IMAGE_BYTES + ";java.lang.Enum;at.fhtw.odemsgr.model.MessageType;"
+                    + Message.class.getName() + ";" + TextMessage.class.getName() + ";" + ImageMessage.class.getName() + ";!*");
 
     private OfflineQueue() {
+    }
+
+    // Login, live delivery and queue I/O share the same lock for each recipient.
+    static Object lockFor(String recipient) {
+        return LOCKS.computeIfAbsent(queueFile(recipient), key -> new Object());
     }
 
     /** For group messages, recipient is the member's username, not the group in getReceiver(). */
@@ -41,7 +45,7 @@ public final class OfflineQueue {
         if (!isChatMessage(message)) {
             throw new IllegalArgumentException("Only chat messages can be queued");
         }
-        synchronized (LOCKS.computeIfAbsent(file, key -> new Object())) {
+        synchronized (lockFor(recipient)) {
             Files.createDirectories(DIRECTORY);
             String line = encode(message);
             try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
@@ -53,13 +57,14 @@ public final class OfflineQueue {
     }
 
     /**
-     * Deliver in insertion order under the recipient lock. Return true only after successful delivery.
+     * Process records in insertion order under the recipient lock.
+     * Return true to consume a delivered or revoked record.
      * Returning false or throwing leaves the current message and the rest pending.
      */
     public static int drain(String recipient, Predicate<Message> deliver) throws IOException {
         Objects.requireNonNull(deliver);
         Path file = queueFile(recipient);
-        synchronized (LOCKS.computeIfAbsent(file, key -> new Object())) {
+        synchronized (lockFor(recipient)) {
             if (Files.notExists(file)) {
                 return 0;
             }
@@ -111,7 +116,7 @@ public final class OfflineQueue {
 
     private static boolean isChatMessage(Message message) {
         return message != null && (message.getClass() == TextMessage.class
-                || message.getClass().getName().equals(IMAGE_CLASS));
+                || message.getClass() == ImageMessage.class);
     }
 
     // One independent record per line allows appending messages with binary payloads or line breaks.
